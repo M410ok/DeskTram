@@ -13,6 +13,8 @@ pub enum Command {
     /// ينقل النافذة الأمامية إلى سطح المكتب المحدد (تشخيص).
     Move(i32),
     Settings,
+    /// يغيّر اختصار النقل في النسخة العاملة: 0=Win+Shift, 1=Ctrl+Alt, 2=Ctrl+Shift.
+    Hotkey(i32),
     Help,
     Version,
 }
@@ -35,6 +37,12 @@ impl Command {
             "--diagnose" => Self::Diagnose,
             "--drag-probe" => Self::DragProbe,
             "--settings" => Self::Settings,
+            "--hotkey" => match it.next().as_deref() {
+                Some("win+shift") => Self::Hotkey(0),
+                Some("ctrl+alt") => Self::Hotkey(1),
+                Some("ctrl+shift") => Self::Hotkey(2),
+                _ => return Err("--hotkey يتطلب win+shift أو ctrl+alt أو ctrl+shift".to_string()),
+            },
             "--help" | "-h" => Self::Help,
             "--version" | "-V" => Self::Version,
             "--move" => match it.next().and_then(|value| value.parse::<i32>().ok()) {
@@ -65,6 +73,7 @@ pub fn print_help() {
          windesktop2 --diagnose      فحص التوافق وطباعة النتائج\n  \
          windesktop2 --drag-probe    مراقبة أحداث بدء/انتهاء سحب النوافذ\n  \
          windesktop2 --move <n>      نقل النافذة الأمامية إلى سطح المكتب n\n  \
+         windesktop2 --hotkey <k>    تغيير الاختصار: win+shift | ctrl+alt | ctrl+shift\n  \
          windesktop2 --version       الإصدار\n\n\
          Usage: run without arguments to start in the background.",
         env!("CARGO_PKG_VERSION")
@@ -103,6 +112,15 @@ mod tests {
     fn rejects_bad_move() {
         assert!(parse(&["--move", "-1"]).is_err());
         assert!(parse(&["--move"]).is_err());
+    }
+
+    #[test]
+    fn parses_hotkey_preset() {
+        assert_eq!(
+            parse(&["--hotkey", "ctrl+alt"]).unwrap(),
+            Command::Hotkey(1)
+        );
+        assert!(parse(&["--hotkey", "nope"]).is_err());
     }
 
     #[test]
