@@ -951,7 +951,7 @@ fn track_tick() {
     let dwell_done = edge_started
         .map(|started| started.elapsed().as_millis() as u32 >= overlay.edge_dwell_ms)
         .unwrap_or(false);
-    let modifier_done = mode != wd_ui::OverlayMode::Off && win_and_alt_down();
+    let modifier_done = mode != wd_ui::OverlayMode::Off && ctrl_and_alt_down();
 
     let mut now_shown = shown;
     if !shown && (dwell_done || modifier_done) {
@@ -985,11 +985,10 @@ fn track_tick() {
     });
 }
 
-fn win_and_alt_down() -> bool {
-    let win = (unsafe { GetAsyncKeyState(VK_LWIN.0 as i32) } as u16 & 0x8000) != 0
-        || (unsafe { GetAsyncKeyState(VK_RWIN.0 as i32) } as u16 & 0x8000) != 0;
+fn ctrl_and_alt_down() -> bool {
+    let ctrl = (unsafe { GetAsyncKeyState(0x11) } as u16 & 0x8000) != 0;
     let alt = (unsafe { GetAsyncKeyState(VK_MENU.0 as i32) } as u16 & 0x8000) != 0;
-    win && alt
+    ctrl && alt
 }
 
 fn show_picker(osd: HWND, _target: HWND, lang: Lang, overlay: &wd_core::config::OverlayConfig) {
