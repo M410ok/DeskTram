@@ -79,7 +79,7 @@ impl Default for HotkeyConfig {
 impl Default for OverlayConfig {
     fn default() -> Self {
         Self {
-            mode: "edge".into(),
+            mode: "both".into(),
             edge_dwell_ms: 400,
             top_offset_px: 96,
             follow_window: true,
