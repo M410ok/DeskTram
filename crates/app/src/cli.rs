@@ -1,0 +1,117 @@
+//! تحليل سطر الأوامر.
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Command {
+    Run,
+    Install,
+    Uninstall,
+    StartupOn,
+    StartupOff,
+    Diagnose,
+    /// يراقب بدء/انتهاء سحب النوافذ لعدة ثوانٍ (تشخيص).
+    DragProbe,
+    /// ينقل النافذة الأمامية إلى سطح المكتب المحدد (تشخيص).
+    Move(i32),
+    Settings,
+    Help,
+    Version,
+}
+
+impl Command {
+    pub fn parse<I>(args: I) -> Result<Self, String>
+    where
+        I: IntoIterator<Item = String>,
+    {
+        let mut it = args.into_iter();
+        let first = match it.next() {
+            Some(arg) => arg,
+            None => return Ok(Self::Run),
+        };
+
+        let command = match first.as_str() {
+            "--run" => Self::Run,
+            "--install" => Self::Install,
+            "--uninstall" => Self::Uninstall,
+            "--diagnose" => Self::Diagnose,
+            "--drag-probe" => Self::DragProbe,
+            "--settings" => Self::Settings,
+            "--help" | "-h" => Self::Help,
+            "--version" | "-V" => Self::Version,
+            "--move" => match it.next().and_then(|value| value.parse::<i32>().ok()) {
+                Some(index) if index >= 0 => Self::Move(index),
+                _ => return Err("--move يتطلب رقم سطح مكتب (0 أو أكثر)".to_string()),
+            },
+            "--startup" => match it.next().as_deref() {
+                Some("on") => Self::StartupOn,
+                Some("off") => Self::StartupOff,
+                _ => return Err("--startup يتطلب on أو off".to_string()),
+            },
+            other => return Err(format!("خيار غير معروف: {other}")),
+        };
+        Ok(command)
+    }
+}
+
+pub fn print_help() {
+    println!(
+        "WinDesktop2 {}\n\n\
+         الاستخدام:\n  \
+         windesktop2                 تشغيل في الخلفية\n  \
+         windesktop2 --install       تسجيل التشغيل مع ويندوز + تشغيل\n  \
+         windesktop2 --uninstall     إزالة التشغيل التلقائي + إغلاق\n  \
+         windesktop2 --startup on    تفعيل التشغيل مع ويندوز\n  \
+         windesktop2 --startup off   إيقافه\n  \
+         windesktop2 --settings      فتح الإعدادات\n  \
+         windesktop2 --diagnose      فحص التوافق وطباعة النتائج\n  \
+         windesktop2 --drag-probe    مراقبة أحداث بدء/انتهاء سحب النوافذ\n  \
+         windesktop2 --move <n>      نقل النافذة الأمامية إلى سطح المكتب n\n  \
+         windesktop2 --version       الإصدار\n\n\
+         Usage: run without arguments to start in the background.",
+        env!("CARGO_PKG_VERSION")
+    );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn parse(args: &[&str]) -> Result<Command, String> {
+        Command::parse(args.iter().map(|value| value.to_string()))
+    }
+
+    #[test]
+    fn no_args_runs() {
+        assert_eq!(parse(&[]).unwrap(), Command::Run);
+    }
+
+    #[test]
+    fn parses_startup_on() {
+        assert_eq!(parse(&["--startup", "on"]).unwrap(), Command::StartupOn);
+    }
+
+    #[test]
+    fn rejects_bad_startup() {
+        assert!(parse(&["--startup", "maybe"]).is_err());
+    }
+
+    #[test]
+    fn parses_move_index() {
+        assert_eq!(parse(&["--move", "1"]).unwrap(), Command::Move(1));
+    }
+
+    #[test]
+    fn rejects_bad_move() {
+        assert!(parse(&["--move", "-1"]).is_err());
+        assert!(parse(&["--move"]).is_err());
+    }
+
+    #[test]
+    fn parses_drag_probe() {
+        assert_eq!(parse(&["--drag-probe"]).unwrap(), Command::DragProbe);
+    }
+
+    #[test]
+    fn rejects_unknown() {
+        assert!(parse(&["--nope"]).is_err());
+    }
+}

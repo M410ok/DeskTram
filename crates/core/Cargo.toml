@@ -1,0 +1,13 @@
+[package]
+name = "wd-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "Core (COM virtual desktop access, builds, windows, locales, config)"
+
+[dependencies]
+windows = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
