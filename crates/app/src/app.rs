@@ -30,14 +30,14 @@ use windows::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CallNextHookEx, CheckMenuItem, CreatePopupMenu, CreateWindowExW, DefWindowProcW,
     DestroyMenu, DestroyWindow, DispatchMessageW, FindWindowW, GetClientRect, GetCursorPos,
     GetMessageW, GetSystemMetrics, GetWindowRect, IsWindowVisible, IsZoomed, KillTimer, LoadIconW,
-    MessageBoxW, PostMessageW, PostQuitMessage, RegisterClassW, SetForegroundWindow, SetTimer,
-    SetWindowPos, SetWindowsHookExW, ShowWindow, TrackPopupMenu, TranslateMessage,
-    UnhookWindowsHookEx, CS_HREDRAW, CS_VREDRAW, CW_USEDEFAULT, HHOOK, HWND_TOP, HWND_TOPMOST,
-    IDI_APPLICATION, MB_ICONINFORMATION, MB_OK, MF_CHECKED, MF_STRING, MSG, SM_CXSCREEN,
-    SM_CYSCREEN, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW, SW_HIDE,
-    SW_SHOWNOACTIVATE, TPM_NONOTIFY, TPM_RETURNCMD, WH_KEYBOARD_LL, WM_APP, WM_CLOSE, WM_DESTROY,
-    WM_HOTKEY, WM_LBUTTONDBLCLK, WM_PAINT, WM_RBUTTONUP, WM_TIMER, WNDCLASSW, WS_EX_NOACTIVATE,
-    WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
+    MessageBoxW, PostMessageW, PostQuitMessage, RegisterClassW, RegisterWindowMessageW,
+    SetForegroundWindow, SetTimer, SetWindowPos, SetWindowsHookExW, ShowWindow, TrackPopupMenu,
+    TranslateMessage, UnhookWindowsHookEx, CS_HREDRAW, CS_VREDRAW, CW_USEDEFAULT, HHOOK, HWND_TOP,
+    HWND_TOPMOST, IDI_APPLICATION, MB_ICONINFORMATION, MB_OK, MF_CHECKED, MF_STRING, MSG,
+    SM_CXSCREEN, SM_CYSCREEN, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW,
+    SW_HIDE, SW_SHOWNOACTIVATE, TPM_NONOTIFY, TPM_RETURNCMD, WH_KEYBOARD_LL, WM_APP, WM_CLOSE,
+    WM_DESTROY, WM_HOTKEY, WM_LBUTTONDBLCLK, WM_PAINT, WM_RBUTTONUP, WM_TIMER, WNDCLASSW,
+    WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
 };
 
 use windows::Win32::UI::Accessibility::{SetWinEventHook, UnhookWinEvent, HWINEVENTHOOK};
@@ -54,11 +54,13 @@ const HOTKEY_LEFT_ID: i32 = 1;
 const HOTKEY_RIGHT_ID: i32 = 2;
 const TIMER_OSD: usize = 1;
 const TIMER_TRACK: usize = 2;
+const TIMER_TRAY: usize = 3;
 
 const WM_DRAG_START: u32 = WM_APP + 6;
 const WM_DRAG_END: u32 = WM_APP + 7;
 const WM_NAV_SHOW: u32 = WM_APP + 8;
 const WM_SET_HOTKEY: u32 = WM_APP + 10;
+const WM_OPEN_MENU: u32 = WM_APP + 11;
 const EVENT_MOVESIZESTART: u32 = 0x000A;
 const EVENT_MOVESIZEEND: u32 = 0x000B;
 const EDGE_BAND_PX: i32 = 24;
@@ -88,6 +90,8 @@ static DRAG_ACTIVE: AtomicBool = AtomicBool::new(false);
 /// شريط التنقّل (بدون سحب) مفتوح.
 static NAV_ACTIVE: AtomicBool = AtomicBool::new(false);
 static NAV_HWND: AtomicIsize = AtomicIsize::new(0);
+/// رسالة "TaskbarCreated" (تُرسل بعد إعادة تشغيل Explorer).
+static TASKBAR_CREATED: AtomicU64 = AtomicU64::new(0);
 static NAV_BUTTON_PREV: AtomicBool = AtomicBool::new(false);
 static NAV_STARTED_MS: AtomicU64 = AtomicU64::new(0);
 /// امنع إعادة الفتح حتى يُرفع Ctrl+Alt بعد إجراء.
@@ -234,6 +238,13 @@ pub fn run() -> Result<(), String> {
         })
     });
 
+    // أيقونة التراي (مع إعادة محاولة لو لم يجهز الشل بعد).
+    if !add_tray_icon(hwnd) {
+        unsafe {
+            let _ = SetTimer(hwnd, TIMER_TRAY, 2_000, None);
+        }
+    }
+
     log_line(&format!(
         "hotkey {} free={}",
         combo_name(hotkey_mods),
@@ -351,6 +362,13 @@ pub fn run() -> Result<(), String> {
         });
     }
 
+    unsafe {
+        TASKBAR_CREATED.store(
+            RegisterWindowMessageW(w!("TaskbarCreated")) as u64,
+            Ordering::SeqCst,
+        );
+    }
+
     let mut message = MSG::default();
     while unsafe { GetMessageW(&mut message, None, 0, 0) }.as_bool() {
         unsafe {
@@ -453,6 +471,7 @@ unsafe extern "system" fn wndproc(
         }
         WM_TRAY => {
             let event = lparam.0 as u32;
+            log_line(&format!("tray event 0x{event:04X}"));
             if event == WM_RBUTTONUP {
                 show_menu(hwnd);
             } else if event == WM_LBUTTONDBLCLK {
@@ -462,6 +481,10 @@ unsafe extern "system" fn wndproc(
         }
         WM_DRAG_START => {
             start_drag(HWND(wparam.0 as *mut _));
+            LRESULT(0)
+        }
+        WM_OPEN_MENU => {
+            show_menu(hwnd);
             LRESULT(0)
         }
         WM_SET_HOTKEY => {
@@ -488,6 +511,14 @@ unsafe extern "system" fn wndproc(
         WM_TIMER => {
             if wparam.0 == TIMER_TRACK {
                 track_tick();
+                return LRESULT(0);
+            }
+            if wparam.0 == TIMER_TRAY {
+                if add_tray_icon(hwnd) {
+                    unsafe {
+                        let _ = KillTimer(hwnd, TIMER_TRAY);
+                    }
+                }
                 return LRESULT(0);
             }
             if wparam.0 == TIMER_OSD && !PICKER.with(|picker| picker.borrow().visible) {
@@ -581,7 +612,7 @@ fn draw_centered(
     }
 }
 
-fn add_tray_icon(hwnd: HWND) {
+fn add_tray_icon(hwnd: HWND) -> bool {
     let text = current_strings();
     let mut data = NOTIFYICONDATAW {
         cbSize: std::mem::size_of::<NOTIFYICONDATAW>() as u32,
@@ -593,9 +624,10 @@ fn add_tray_icon(hwnd: HWND) {
         ..Default::default()
     };
     copy_wide(&mut data.szTip, text.tray_tip);
-    unsafe {
-        let _ = Shell_NotifyIconW(NIM_ADD, &data);
-    }
+    let added = unsafe { Shell_NotifyIconW(NIM_ADD, &data) }.as_bool();
+    let error = unsafe { GetLastError() };
+    log_line(&format!("tray add ok={added} err=0x{:08X}", error.0));
+    added
 }
 
 fn remove_tray_icon(hwnd: HWND) {
