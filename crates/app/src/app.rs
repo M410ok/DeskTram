@@ -10,8 +10,8 @@ use windows::Win32::Foundation::{
 };
 use windows::Win32::Graphics::Gdi::{
     BeginPaint, CreateFontW, CreateSolidBrush, DeleteObject, DrawTextW, EndPaint, FillRect,
-    SelectObject, SetBkMode, SetTextColor, UpdateWindow, DT_CENTER, DT_SINGLELINE, DT_VCENTER,
-    HGDIOBJ, PAINTSTRUCT, TRANSPARENT,
+    InvalidateRect, SelectObject, SetBkMode, SetTextColor, UpdateWindow, DT_CENTER, DT_SINGLELINE,
+    DT_VCENTER, HGDIOBJ, PAINTSTRUCT, TRANSPARENT,
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Registry::{
@@ -29,15 +29,18 @@ use windows::Win32::UI::Shell::{
 use windows::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CallNextHookEx, CheckMenuItem, CreatePopupMenu, CreateWindowExW, DefWindowProcW,
     DestroyMenu, DestroyWindow, DispatchMessageW, FindWindowW, GetClientRect, GetCursorPos,
-    GetMessageW, GetSystemMetrics, LoadIconW, MessageBoxW, PostMessageW, PostQuitMessage,
-    RegisterClassW, SetForegroundWindow, SetTimer, SetWindowPos, SetWindowsHookExW, ShowWindow,
-    TrackPopupMenu, TranslateMessage, UnhookWindowsHookEx, CS_HREDRAW, CS_VREDRAW, CW_USEDEFAULT,
-    HHOOK, HWND_TOPMOST, IDI_APPLICATION, MB_ICONINFORMATION, MB_OK, MF_CHECKED, MF_STRING, MSG,
-    SM_CXSCREEN, SM_CYSCREEN, SWP_NOACTIVATE, SWP_SHOWWINDOW, SW_HIDE, SW_SHOWNOACTIVATE,
-    TPM_NONOTIFY, TPM_RETURNCMD, WH_KEYBOARD_LL, WM_APP, WM_CLOSE, WM_DESTROY, WM_HOTKEY,
-    WM_LBUTTONDBLCLK, WM_PAINT, WM_RBUTTONUP, WM_TIMER, WNDCLASSW, WS_EX_NOACTIVATE,
-    WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
+    GetMessageW, GetSystemMetrics, KillTimer, LoadIconW, MessageBoxW, PostMessageW,
+    PostQuitMessage, RegisterClassW, SetForegroundWindow, SetTimer, SetWindowPos,
+    SetWindowsHookExW, ShowWindow, TrackPopupMenu, TranslateMessage, UnhookWindowsHookEx,
+    CS_HREDRAW, CS_VREDRAW, CW_USEDEFAULT, HHOOK, HWND_TOPMOST, IDI_APPLICATION,
+    MB_ICONINFORMATION, MB_OK, MF_CHECKED, MF_STRING, MSG, SM_CXSCREEN, SM_CYSCREEN,
+    SWP_NOACTIVATE, SWP_SHOWWINDOW, SW_HIDE, SW_SHOWNOACTIVATE, TPM_NONOTIFY, TPM_RETURNCMD,
+    WH_KEYBOARD_LL, WM_APP, WM_CLOSE, WM_DESTROY, WM_HOTKEY, WM_LBUTTONDBLCLK, WM_PAINT,
+    WM_RBUTTONUP, WM_TIMER, WNDCLASSW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
 };
+
+use windows::Win32::UI::Accessibility::{SetWinEventHook, UnhookWinEvent, HWINEVENTHOOK};
+use windows::Win32::UI::Input::KeyboardAndMouse::{VK_LBUTTON, VK_MENU};
 
 use wd_core::locales::{strings, Lang, Strings};
 use wd_core::{Config, VirtualDesktops};
@@ -46,6 +49,14 @@ const WM_TRAY: u32 = WM_APP + 1;
 const HOTKEY_LEFT_ID: i32 = 1;
 const HOTKEY_RIGHT_ID: i32 = 2;
 const TIMER_OSD: usize = 1;
+const TIMER_TRACK: usize = 2;
+
+const WM_DRAG_START: u32 = WM_APP + 6;
+const WM_DRAG_END: u32 = WM_APP + 7;
+const EVENT_MOVESIZESTART: u32 = 0x000A;
+const EVENT_MOVESIZEEND: u32 = 0x000B;
+const EDGE_BAND_PX: i32 = 8;
+const TRACK_MS: u32 = 16;
 
 const CMD_STARTUP: usize = 100;
 const CMD_ABOUT: usize = 101;
@@ -63,12 +74,47 @@ struct AppState {
     reversed: bool,
     hwnd: HWND,
     hook: Option<HHOOK>,
+    winevent: Option<HWINEVENTHOOK>,
+    drag: Option<DragState>,
+}
+
+struct DragState {
+    hwnd: HWND,
+    start_rect: RECT,
+    shown: bool,
+    edge_since: Option<std::time::Instant>,
+    hover: Option<u32>,
 }
 
 thread_local! {
     static STATE: RefCell<Option<AppState>> = const { RefCell::new(None) };
     /// نص اللافتة منفصل عن الحالة حتى لا يتعارض الرسم مع أي استعارة قائمة.
     static OSD_TEXT: RefCell<(String, String)> = const { RefCell::new((String::new(), String::new())) };
+    /// Ø¨ÙŠØ§Ù†Ø§Øª Ø§Ù„Ø´Ø±ÙŠØ· Ø§Ù„Ù…Ø±Ø³ÙˆÙ…ØŒ Ù…Ù†ÙØµÙ„Ø© Ø¹Ù† Ø§Ù„Ø­Ø§Ù„Ø© Ù…Ø«Ù„ Ù†Øµ Ø§Ù„Ù„Ø§ÙØªØ©.
+    static PICKER: RefCell<PickerView> = const { RefCell::new(PickerView::new()) };
+}
+
+#[derive(Clone, Default)]
+struct PickerView {
+    visible: bool,
+    cells: Vec<wd_ui::CellRect>,
+    hover: Option<u32>,
+    names: Vec<String>,
+    strip_left: i32,
+    strip_top: i32,
+}
+
+impl PickerView {
+    const fn new() -> Self {
+        Self {
+            visible: false,
+            cells: Vec::new(),
+            hover: None,
+            names: Vec::new(),
+            strip_left: 0,
+            strip_top: 0,
+        }
+    }
 }
 
 pub fn run() -> Result<(), String> {
@@ -138,6 +184,8 @@ pub fn run() -> Result<(), String> {
             reversed,
             hwnd,
             hook: None,
+            winevent: None,
+            drag: None,
         })
     });
 
@@ -166,6 +214,25 @@ pub fn run() -> Result<(), String> {
         });
     }
 
+    let winevent = unsafe {
+        SetWinEventHook(
+            EVENT_MOVESIZESTART,
+            EVENT_MOVESIZEEND,
+            None,
+            Some(win_event_proc),
+            0,
+            0,
+            0,
+        )
+    };
+    if !winevent.is_invalid() {
+        STATE.with(|slot| {
+            if let Some(state) = slot.borrow_mut().as_mut() {
+                state.winevent = Some(winevent);
+            }
+        });
+    }
+
     let mut message = MSG::default();
     while unsafe { GetMessageW(&mut message, None, 0, 0) }.as_bool() {
         unsafe {
@@ -179,6 +246,11 @@ pub fn run() -> Result<(), String> {
             if let Some(hook) = state.hook {
                 unsafe {
                     let _ = UnhookWindowsHookEx(hook);
+                }
+            }
+            if let Some(winevent) = state.winevent {
+                unsafe {
+                    let _ = UnhookWinEvent(winevent);
                 }
             }
         }
@@ -267,7 +339,19 @@ unsafe extern "system" fn wndproc(
             }
             LRESULT(0)
         }
+        WM_DRAG_START => {
+            start_drag(HWND(wparam.0 as *mut _));
+            LRESULT(0)
+        }
+        WM_DRAG_END => {
+            end_drag();
+            LRESULT(0)
+        }
         WM_TIMER => {
+            if wparam.0 == TIMER_TRACK {
+                track_tick();
+                return LRESULT(0);
+            }
             if wparam.0 == TIMER_OSD {
                 let _ = ShowWindow(hwnd, SW_HIDE);
             }
@@ -299,6 +383,15 @@ fn paint(hwnd: HWND) {
     unsafe {
         FillRect(hdc, &client, brush);
         let _ = DeleteObject(HGDIOBJ(brush.0));
+    }
+
+    let picker_visible = PICKER.with(|picker| picker.borrow().visible);
+    if picker_visible {
+        paint_picker(hdc, &client);
+        unsafe {
+            let _ = EndPaint(hwnd, &paint_struct);
+        }
+        return;
     }
 
     let (title, subtitle) = OSD_TEXT.with(|text| text.borrow().clone());
@@ -669,5 +762,294 @@ fn show_osd(state: &mut AppState, title: &str, subtitle: &str) {
         let _ = ShowWindow(state.hwnd, SW_SHOWNOACTIVATE);
         let _ = UpdateWindow(state.hwnd);
         let _ = SetTimer(state.hwnd, TIMER_OSD, state.config.osd.duration_ms, None);
+    }
+}
+
+/* ------------------------------ M2: picker ------------------------------ */
+
+unsafe extern "system" fn win_event_proc(
+    _hook: HWINEVENTHOOK,
+    event: u32,
+    hwnd: HWND,
+    _id_object: i32,
+    _id_child: i32,
+    _thread: u32,
+    _time: u32,
+) {
+    let target = HOOK_HWND.load(Ordering::SeqCst);
+    if target == 0 || hwnd.0.is_null() {
+        return;
+    }
+    let message = match event {
+        EVENT_MOVESIZESTART => WM_DRAG_START,
+        EVENT_MOVESIZEEND => WM_DRAG_END,
+        _ => return,
+    };
+    let _ = PostMessageW(
+        HWND(target as *mut _),
+        message,
+        WPARAM(hwnd.0 as usize),
+        LPARAM(0),
+    );
+}
+
+fn start_drag(hwnd: HWND) {
+    if hwnd.0.is_null() || wd_core::window::is_shell_window(hwnd) {
+        return;
+    }
+    let Some(rect) = wd_core::window::rect(hwnd) else {
+        return;
+    };
+    STATE.with(|slot| {
+        let mut guard = slot.borrow_mut();
+        let Some(state) = guard.as_mut() else { return };
+        state.drag = Some(DragState {
+            hwnd,
+            start_rect: rect,
+            shown: false,
+            edge_since: None,
+            hover: None,
+        });
+        unsafe {
+            let _ = SetTimer(state.hwnd, TIMER_TRACK, TRACK_MS, None);
+        }
+    });
+}
+
+fn end_drag() {
+    hide_picker();
+    STATE.with(|slot| {
+        let mut guard = slot.borrow_mut();
+        let Some(state) = guard.as_mut() else { return };
+        state.drag = None;
+        unsafe {
+            let _ = KillTimer(state.hwnd, TIMER_TRACK);
+        }
+    });
+}
+
+fn track_tick() {
+    let mut point = POINT::default();
+    unsafe {
+        let _ = GetCursorPos(&mut point);
+    }
+    let button_down = (unsafe { GetAsyncKeyState(VK_LBUTTON.0 as i32) } as u16 & 0x8000) != 0;
+
+    let snapshot = STATE.with(|slot| {
+        let guard = slot.borrow();
+        let state = guard.as_ref()?;
+        let drag = state.drag.as_ref()?;
+        Some((
+            state.hwnd,
+            drag.hwnd,
+            drag.start_rect,
+            drag.shown,
+            drag.hover,
+            drag.edge_since,
+            state.config.overlay.clone(),
+            state.lang,
+        ))
+    });
+    let Some((osd, target, start_rect, shown, hover, edge_since, overlay, lang)) = snapshot else {
+        return;
+    };
+
+    if !button_down {
+        if shown {
+            if let Some(index) = hover {
+                commit_picker(target, index, overlay.follow_window);
+            }
+        }
+        hide_picker();
+        STATE.with(|slot| {
+            if let Some(state) = slot.borrow_mut().as_mut() {
+                state.drag = None;
+                unsafe {
+                    let _ = KillTimer(state.hwnd, TIMER_TRACK);
+                }
+            }
+        });
+        return;
+    }
+
+    // ØªØºÙŠÙŠØ± Ø§Ù„Ø­Ø¬Ù… Ù„ÙŠØ³ Ù†Ù‚Ù„Ù‹Ø§: Ù†Ù„ØºÙŠ Ø¥Ø°Ø§ ØªØºÙŠÙ‘Ø± Ø­Ø¬Ù… Ø§Ù„Ù†Ø§ÙØ°Ø©.
+    if let Some(current) = wd_core::window::rect(target) {
+        let size_changed = (current.right - current.left) != (start_rect.right - start_rect.left)
+            || (current.bottom - current.top) != (start_rect.bottom - start_rect.top);
+        if size_changed {
+            end_drag();
+            return;
+        }
+    }
+
+    let mode = wd_ui::OverlayMode::parse(&overlay.mode);
+    let in_band = point.y <= EDGE_BAND_PX;
+    let edge_started = if mode.edge_enabled() && in_band {
+        edge_since.or_else(|| Some(std::time::Instant::now()))
+    } else if !in_band {
+        None
+    } else {
+        edge_since
+    };
+    let dwell_done = edge_started
+        .map(|started| started.elapsed().as_millis() as u32 >= overlay.edge_dwell_ms)
+        .unwrap_or(false);
+    let modifier_done = mode.modifier_enabled() && win_and_alt_down();
+
+    let mut now_shown = shown;
+    if !shown && (dwell_done || modifier_done) {
+        show_picker(osd, target, lang, &overlay);
+        now_shown = true;
+    }
+
+    let new_hover = if now_shown {
+        picker_hit(point.x, point.y)
+    } else {
+        None
+    };
+
+    STATE.with(|slot| {
+        let mut guard = slot.borrow_mut();
+        let Some(state) = guard.as_mut() else { return };
+        if let Some(drag) = state.drag.as_mut() {
+            drag.shown = now_shown;
+            drag.edge_since = edge_started;
+            drag.hover = new_hover;
+        }
+    });
+    PICKER.with(|picker| {
+        let mut view = picker.borrow_mut();
+        if view.hover != new_hover {
+            view.hover = new_hover;
+            unsafe {
+                let _ = InvalidateRect(osd, None, true);
+            }
+        }
+    });
+}
+
+fn win_and_alt_down() -> bool {
+    let win = (unsafe { GetAsyncKeyState(VK_LWIN.0 as i32) } as u16 & 0x8000) != 0
+        || (unsafe { GetAsyncKeyState(VK_RWIN.0 as i32) } as u16 & 0x8000) != 0;
+    let alt = (unsafe { GetAsyncKeyState(VK_MENU.0 as i32) } as u16 & 0x8000) != 0;
+    win && alt
+}
+
+fn show_picker(osd: HWND, _target: HWND, lang: Lang, overlay: &wd_core::config::OverlayConfig) {
+    let count = STATE.with(|slot| {
+        slot.borrow()
+            .as_ref()
+            .and_then(|state| state.desktop.count().ok())
+            .unwrap_or(1)
+    });
+    let screen = wd_ui::overlay::Screen {
+        x: 0,
+        y: 0,
+        width: unsafe { GetSystemMetrics(SM_CXSCREEN) },
+        height: unsafe { GetSystemMetrics(SM_CYSCREEN) },
+    };
+    let layout = wd_ui::layout(count, lang == Lang::Ar, screen, overlay);
+    let text = strings(lang);
+    let names: Vec<String> = (0..count)
+        .map(|index| format!("{} {}", text.desktop_word, index + 1))
+        .collect();
+
+    PICKER.with(|picker| {
+        let mut view = picker.borrow_mut();
+        view.visible = true;
+        view.cells = layout.cells.clone();
+        view.hover = None;
+        view.names = names;
+        view.strip_left = layout.strip.left;
+        view.strip_top = layout.strip.top;
+    });
+
+    unsafe {
+        let _ = SetWindowPos(
+            osd,
+            HWND_TOPMOST,
+            layout.strip.left,
+            layout.strip.top,
+            layout.strip.width(),
+            layout.strip.height(),
+            SWP_NOACTIVATE | SWP_SHOWWINDOW,
+        );
+        let _ = ShowWindow(osd, SW_SHOWNOACTIVATE);
+        let _ = InvalidateRect(osd, None, true);
+    }
+}
+
+fn hide_picker() {
+    PICKER.with(|picker| picker.borrow_mut().visible = false);
+    STATE.with(|slot| {
+        if let Some(state) = slot.borrow().as_ref() {
+            unsafe {
+                let _ = ShowWindow(state.hwnd, SW_HIDE);
+            }
+        }
+    });
+}
+
+fn picker_hit(x: i32, y: i32) -> Option<u32> {
+    PICKER.with(|picker| {
+        picker
+            .borrow()
+            .cells
+            .iter()
+            .find(|cell| cell.contains(x, y))
+            .map(|cell| cell.index)
+    })
+}
+
+fn commit_picker(target: HWND, index: u32, follow: bool) {
+    STATE.with(|slot| {
+        let guard = slot.borrow();
+        let Some(state) = guard.as_ref() else { return };
+        if state.desktop.move_window(target, index).is_err() {
+            return;
+        }
+        if follow {
+            let _ = state.desktop.switch_to(index);
+        }
+        unsafe {
+            let _ = SetForegroundWindow(target);
+        }
+    });
+}
+
+fn paint_picker(hdc: windows::Win32::Graphics::Gdi::HDC, client: &RECT) {
+    let (cells, hover, names, left, top) = PICKER.with(|picker| {
+        let view = picker.borrow();
+        (
+            view.cells.clone(),
+            view.hover,
+            view.names.clone(),
+            view.strip_left,
+            view.strip_top,
+        )
+    });
+
+    let panel = unsafe { CreateSolidBrush(COLORREF(0x001E_1E1E)) };
+    unsafe {
+        FillRect(hdc, client, panel);
+        let _ = DeleteObject(HGDIOBJ(panel.0));
+    }
+
+    for cell in &cells {
+        let mut rect = RECT {
+            left: cell.left - left,
+            top: cell.top - top,
+            right: cell.right - left,
+            bottom: cell.bottom - top,
+        };
+        let hovered = hover == Some(cell.index);
+        let color = if hovered { 0x002F_6FEB } else { 0x002B_2B2B };
+        let brush = unsafe { CreateSolidBrush(COLORREF(color)) };
+        unsafe {
+            FillRect(hdc, &rect, brush);
+            let _ = DeleteObject(HGDIOBJ(brush.0));
+        }
+        let label = names.get(cell.index as usize).cloned().unwrap_or_default();
+        draw_centered(hdc, &mut rect, &label, 15, 0x00FF_FFFF);
     }
 }
