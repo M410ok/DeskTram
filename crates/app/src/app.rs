@@ -32,11 +32,12 @@ use windows::Win32::UI::WindowsAndMessaging::{
     GetMessageW, GetSystemMetrics, KillTimer, LoadIconW, MessageBoxW, PostMessageW,
     PostQuitMessage, RegisterClassW, SetForegroundWindow, SetTimer, SetWindowPos,
     SetWindowsHookExW, ShowWindow, TrackPopupMenu, TranslateMessage, UnhookWindowsHookEx,
-    CS_HREDRAW, CS_VREDRAW, CW_USEDEFAULT, HHOOK, HWND_TOPMOST, IDI_APPLICATION,
+    CS_HREDRAW, CS_VREDRAW, CW_USEDEFAULT, HHOOK, HWND_TOP, HWND_TOPMOST, IDI_APPLICATION,
     MB_ICONINFORMATION, MB_OK, MF_CHECKED, MF_STRING, MSG, SM_CXSCREEN, SM_CYSCREEN,
-    SWP_NOACTIVATE, SWP_SHOWWINDOW, SW_HIDE, SW_SHOWNOACTIVATE, TPM_NONOTIFY, TPM_RETURNCMD,
-    WH_KEYBOARD_LL, WM_APP, WM_CLOSE, WM_DESTROY, WM_HOTKEY, WM_LBUTTONDBLCLK, WM_PAINT,
-    WM_RBUTTONUP, WM_TIMER, WNDCLASSW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
+    SWP_NOACTIVATE, SWP_NOZORDER, SWP_SHOWWINDOW, SW_HIDE, SW_SHOWNOACTIVATE, TPM_NONOTIFY,
+    TPM_RETURNCMD, WH_KEYBOARD_LL, WM_APP, WM_CLOSE, WM_DESTROY, WM_HOTKEY, WM_LBUTTONDBLCLK,
+    WM_PAINT, WM_RBUTTONUP, WM_TIMER, WNDCLASSW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
+    WS_POPUP,
 };
 
 use windows::Win32::UI::Accessibility::{SetWinEventHook, UnhookWinEvent, HWINEVENTHOOK};
@@ -58,7 +59,7 @@ const WM_DRAG_START: u32 = WM_APP + 6;
 const WM_DRAG_END: u32 = WM_APP + 7;
 const EVENT_MOVESIZESTART: u32 = 0x000A;
 const EVENT_MOVESIZEEND: u32 = 0x000B;
-const EDGE_BAND_PX: i32 = 8;
+const EDGE_BAND_PX: i32 = 24;
 const TRACK_MS: u32 = 16;
 
 const CMD_STARTUP: usize = 100;
@@ -115,7 +116,7 @@ impl PickerView {
             cells: Vec::new(),
             hover: None,
             names: Vec::new(),
-            accent: 0xFF2F_6FEB,
+            accent: 0x00EB_6F2F,
             strip_left: 0,
             strip_top: 0,
         }
@@ -838,10 +839,15 @@ fn end_drag() {
             return None;
         }
         let index = picker_hit(point.x, point.y)?;
-        Some((drag.hwnd, index, state.config.overlay.follow_window))
+        Some((
+            drag.hwnd,
+            index,
+            state.config.overlay.follow_window,
+            drag.start_rect,
+        ))
     });
-    if let Some((target, index, follow)) = commit {
-        commit_picker(target, index, follow);
+    if let Some((target, index, follow, start_rect)) = commit {
+        commit_picker(target, index, follow, start_rect);
     }
     hide_picker();
     STATE.with(|slot| {
@@ -883,7 +889,7 @@ fn track_tick() {
     if !button_down {
         if shown {
             if let Some(index) = hover {
-                commit_picker(target, index, overlay.follow_window);
+                commit_picker(target, index, overlay.follow_window, start_rect);
             }
         }
         hide_picker();
@@ -1033,10 +1039,21 @@ fn picker_hit(x: i32, y: i32) -> Option<u32> {
     })
 }
 
-fn commit_picker(target: HWND, index: u32, follow: bool) {
+fn commit_picker(target: HWND, index: u32, follow: bool, start_rect: RECT) {
     STATE.with(|slot| {
         let guard = slot.borrow();
         let Some(state) = guard.as_ref() else { return };
+        unsafe {
+            let _ = SetWindowPos(
+                target,
+                HWND_TOP,
+                start_rect.left,
+                start_rect.top,
+                start_rect.right - start_rect.left,
+                start_rect.bottom - start_rect.top,
+                SWP_NOZORDER | SWP_NOACTIVATE,
+            );
+        }
         if state.desktop.move_window(target, index).is_err() {
             return;
         }
@@ -1107,13 +1124,10 @@ fn accent_color() -> u32 {
             Some(&mut size),
         )
     };
+    // AccentColor مخزّن 0xAABBGGRR، أي أن البتات 0..23 هي COLORREF (0x00BBGGRR) جاهزة.
     if status.0 == 0 && value != 0 {
-        let a = (value >> 24) & 0xFF;
-        let b = (value >> 16) & 0xFF;
-        let g = (value >> 8) & 0xFF;
-        let r = value & 0xFF;
-        (a << 24) | (r << 16) | (g << 8) | b
+        value & 0x00FF_FFFF
     } else {
-        0xFF2F_6FEB
+        0x00EB_6F2F
     }
 }
