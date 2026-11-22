@@ -29,7 +29,7 @@ use windows::Win32::UI::Shell::{
 use windows::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CallNextHookEx, CheckMenuItem, CreatePopupMenu, CreateWindowExW, DefWindowProcW,
     DestroyMenu, DestroyWindow, DispatchMessageW, FindWindowW, GetClientRect, GetCursorPos,
-    GetMessageW, GetSystemMetrics, KillTimer, LoadIconW, MessageBoxW, PostMessageW,
+    GetMessageW, GetSystemMetrics, IsZoomed, KillTimer, LoadIconW, MessageBoxW, PostMessageW,
     PostQuitMessage, RegisterClassW, SetForegroundWindow, SetTimer, SetWindowPos,
     SetWindowsHookExW, ShowWindow, TrackPopupMenu, TranslateMessage, UnhookWindowsHookEx,
     CS_HREDRAW, CS_VREDRAW, CW_USEDEFAULT, HHOOK, HWND_TOP, HWND_TOPMOST, IDI_APPLICATION,
@@ -1043,16 +1043,20 @@ fn commit_picker(target: HWND, index: u32, follow: bool, start_rect: RECT) {
     STATE.with(|slot| {
         let guard = slot.borrow();
         let Some(state) = guard.as_ref() else { return };
-        unsafe {
-            let _ = SetWindowPos(
-                target,
-                HWND_TOP,
-                start_rect.left,
-                start_rect.top,
-                start_rect.right - start_rect.left,
-                start_rect.bottom - start_rect.top,
-                SWP_NOZORDER | SWP_NOACTIVATE,
-            );
+        // لا نعيد النافذة لموضعها القديم؛ تبقى حيث أفلتها المستخدم.
+        // الاستثناء الوحيد: لو كبّرها Snap أثناء السحب، نعيد حجمها الأصلي.
+        if unsafe { IsZoomed(target).as_bool() } {
+            unsafe {
+                let _ = SetWindowPos(
+                    target,
+                    HWND_TOP,
+                    start_rect.left,
+                    start_rect.top,
+                    start_rect.right - start_rect.left,
+                    start_rect.bottom - start_rect.top,
+                    SWP_NOZORDER | SWP_NOACTIVATE,
+                );
+            }
         }
         if state.desktop.move_window(target, index).is_err() {
             return;
