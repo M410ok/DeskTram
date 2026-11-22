@@ -722,6 +722,12 @@ fn request_move(direction: i32) {
         let Some(state) = guard.as_mut() else { return };
 
         let hwnd = wd_core::window::foreground();
+        log_line(&format!(
+            "hotkey dir={direction} hwnd={:?} class={} shell={}",
+            hwnd.0,
+            wd_core::window::class_name(hwnd),
+            wd_core::window::is_shell_window(hwnd)
+        ));
         if hwnd.0.is_null() || wd_core::window::is_shell_window(hwnd) {
             return;
         }
