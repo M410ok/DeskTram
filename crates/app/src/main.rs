@@ -135,42 +135,85 @@ fn send_hotkey_command(kind: i32) {
 }
 
 fn diagnose() {
-    println!("WinDesktop2 {}", env!("CARGO_PKG_VERSION"));
+    use std::fmt::Write as _;
+
+    let mut out = String::new();
+    let _ = writeln!(out, "WinDesktop2 {}", env!("CARGO_PKG_VERSION"));
 
     let build = wd_core::builds::current_build();
-    println!("Windows build      : {build}");
+    let _ = writeln!(out, "Windows build      : {build}");
     match wd_core::builds::profile_for(build) {
-        Some(profile) => println!(
-            "Profile            : {} ({}-{})",
-            profile.name, profile.min_build, profile.max_build
-        ),
+        Some(profile) => {
+            let _ = writeln!(
+                out,
+                "Profile            : {} ({}-{})",
+                profile.name, profile.min_build, profile.max_build
+            );
+        }
         None => {
-            println!("Profile            : UNSUPPORTED");
+            let _ = writeln!(out, "Profile            : UNSUPPORTED");
+            finish_report(&out);
             return;
         }
     }
 
     match VirtualDesktops::open() {
         Ok(desktops) => {
-            println!("ImmersiveShell     : OK");
+            let _ = writeln!(out, "ImmersiveShell     : OK");
             match desktops.count() {
-                Ok(count) => println!("Desktops           : {count}"),
-                Err(err) => println!("Desktops           : ERR {err}"),
+                Ok(count) => {
+                    let _ = writeln!(out, "Desktops           : {count}");
+                }
+                Err(err) => {
+                    let _ = writeln!(out, "Desktops           : ERR {err}");
+                }
             }
             match desktops.current_index() {
-                Ok(index) => println!("Current index      : {index}"),
-                Err(err) => println!("Current index      : ERR {err}"),
+                Ok(index) => {
+                    let _ = writeln!(out, "Current index      : {index}");
+                }
+                Err(err) => {
+                    let _ = writeln!(out, "Current index      : ERR {err}");
+                }
             }
         }
         Err(err) => {
-            println!("ImmersiveShell     : ERR {err}");
-            println!("hint               : شغّل الملف من مسار عادي (وليس من مجلد معزول)");
+            let _ = writeln!(out, "ImmersiveShell     : ERR {err}");
+            let _ = writeln!(
+                out,
+                "hint               : شغل الملف من مسار عادي (وليس من مجلد معزول)"
+            );
         }
     }
 
-    println!("Config             : {}", wd_core::Config::path().display());
+    let _ = writeln!(
+        out,
+        "Config             : {}",
+        wd_core::Config::path().display()
+    );
+    finish_report(&out);
 }
 
+/// يطبع التقرير ويكتبه في ملف ليقرأه المستخدم (النسخة Release بلا نافذة كونسول).
+fn finish_report(text: &str) {
+    print!("{text}");
+    let base = std::env::var_os("LOCALAPPDATA")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(std::env::temp_dir);
+    let dir = base.join("WinDesktop2");
+    let _ = std::fs::create_dir_all(&dir);
+    let path = dir.join("diagnose.txt");
+    let _ = std::fs::write(&path, text);
+    if let Ok(mut file) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(dir.join("log.txt"))
+    {
+        use std::io::Write as _;
+        let _ = writeln!(file, "--- diagnose ---\n{text}");
+    }
+    println!("(saved to {})", path.display());
+}
 fn move_foreground_to(index: u32) {
     let hwnd = wd_core::window::foreground();
     if hwnd.0.is_null() || wd_core::window::is_shell_window(hwnd) {

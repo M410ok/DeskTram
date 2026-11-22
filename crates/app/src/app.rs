@@ -184,6 +184,18 @@ pub fn run() -> Result<(), String> {
         reversed
     ));
 
+    let build = wd_core::builds::current_build();
+    if wd_core::builds::profile_for(build).is_none() {
+        let text = strings(lang);
+        let body = wide(&format!("{} (build {build})", text.unsupported_build));
+        let title = wide(text.app_name);
+        unsafe {
+            let _ = MessageBoxW(None, PCWSTR(body.as_ptr()), PCWSTR(title.as_ptr()), MB_OK);
+        }
+        log_line(&format!("unsupported build {build}"));
+        return Ok(());
+    }
+
     let desktop = open_desktops()?;
 
     let instance = unsafe { GetModuleHandleW(None) }.map_err(|err| err.to_string())?;
