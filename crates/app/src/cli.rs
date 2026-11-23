@@ -68,19 +68,19 @@ impl Command {
 
 pub fn print_help() {
     println!(
-        "WinDesktop2 {}\n\n\
+        "DeskTram {}\n\n\
          الاستخدام:\n  \
-         windesktop2                 تشغيل في الخلفية\n  \
-         windesktop2 --install       تسجيل التشغيل مع ويندوز + تشغيل\n  \
-         windesktop2 --uninstall     إزالة التشغيل التلقائي + إغلاق\n  \
-         windesktop2 --startup on    تفعيل التشغيل مع ويندوز\n  \
-         windesktop2 --startup off   إيقافه\n  \
-         windesktop2 --settings      فتح الإعدادات\n  \
-         windesktop2 --diagnose      فحص التوافق وطباعة النتائج\n  \
-         windesktop2 --drag-probe    مراقبة أحداث بدء/انتهاء سحب النوافذ\n  \
-         windesktop2 --move <n>      نقل النافذة الأمامية إلى سطح المكتب n\n  \
-         windesktop2 --hotkey <k>    تغيير الاختصار: win+shift | ctrl+alt | ctrl+shift\n  \
-         windesktop2 --version       الإصدار\n\n\
+         desktram                 تشغيل في الخلفية\n  \
+         desktram --install       تسجيل التشغيل مع ويندوز + تشغيل\n  \
+         desktram --uninstall     إزالة التشغيل التلقائي + إغلاق\n  \
+         desktram --startup on    تفعيل التشغيل مع ويندوز\n  \
+         desktram --startup off   إيقافه\n  \
+         desktram --settings      فتح الإعدادات\n  \
+         desktram --diagnose      فحص التوافق وطباعة النتائج\n  \
+         desktram --drag-probe    مراقبة أحداث بدء/انتهاء سحب النوافذ\n  \
+         desktram --move <n>      نقل النافذة الأمامية إلى سطح المكتب n\n  \
+         desktram --hotkey <k>    تغيير الاختصار: win+shift | ctrl+alt | ctrl+shift\n  \
+         desktram --version       الإصدار\n\n\
          Usage: run without arguments to start in the background.",
         env!("CARGO_PKG_VERSION")
     );

@@ -162,7 +162,7 @@ pub fn run() -> Result<(), String> {
         let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     }
     unsafe { SetLastError(WIN32_ERROR(0)) };
-    let mutex = unsafe { CreateMutexW(None, true, w!("Local\\WinDesktop2.SingleInstance.2")) }
+    let mutex = unsafe { CreateMutexW(None, true, w!("Local\\DeskTram.SingleInstance")) }
         .map_err(|err| err.to_string())?;
     let _ = mutex;
 
@@ -170,6 +170,7 @@ pub fn run() -> Result<(), String> {
         return Ok(());
     }
 
+    migrate_startup();
     let first_run = !Config::path().exists();
     let config = Config::load();
     let lang = match config.language.as_str() {
@@ -207,7 +208,7 @@ pub fn run() -> Result<(), String> {
 
     let instance = unsafe { GetModuleHandleW(None) }.map_err(|err| err.to_string())?;
 
-    let class_name = w!("WinDesktop2.Osd");
+    let class_name = w!("DeskTram.Osd");
     let window_class = WNDCLASSW {
         style: CS_HREDRAW | CS_VREDRAW,
         lpfnWndProc: Some(wndproc),
@@ -224,7 +225,7 @@ pub fn run() -> Result<(), String> {
         CreateWindowExW(
             WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TOPMOST,
             class_name,
-            w!("WinDesktop2"),
+            w!("DeskTram"),
             WS_POPUP,
             CW_USEDEFAULT,
             CW_USEDEFAULT,
@@ -835,7 +836,53 @@ fn toggle_startup(hwnd: HWND) {
 }
 
 fn startup_value_name() -> PCWSTR {
+    w!("DeskTram")
+}
+
+fn legacy_startup_value_name() -> PCWSTR {
     w!("WinDesktop2")
+}
+
+/// ينقل تسجيل بدء التشغيل من الاسم القديم إلى الجديد.
+fn migrate_startup() {
+    use windows::Win32::System::Registry::{RegGetValueW, RRF_RT_REG_SZ};
+
+    let mut size = 0u32;
+    let present = unsafe {
+        RegGetValueW(
+            HKEY_CURRENT_USER,
+            startup_key_path(),
+            legacy_startup_value_name(),
+            RRF_RT_REG_SZ,
+            None,
+            None,
+            Some(&mut size),
+        )
+    }
+    .0 == 0;
+    if !present {
+        return;
+    }
+
+    let mut key = HKEY::default();
+    let status = unsafe {
+        RegOpenKeyExW(
+            HKEY_CURRENT_USER,
+            startup_key_path(),
+            0,
+            KEY_SET_VALUE,
+            &mut key,
+        )
+    };
+    if status.0 == 0 {
+        unsafe {
+            let _ = RegDeleteValueW(key, legacy_startup_value_name());
+            let _ = RegCloseKey(key);
+        }
+    }
+    if enable_startup().is_ok() {
+        log_line("migrated autostart from WinDesktop2 to DeskTram");
+    }
 }
 
 fn startup_key_path() -> PCWSTR {
@@ -933,12 +980,12 @@ pub fn startup_enabled() -> bool {
 
 /// هل نسخة أخرى تعمل الآن؟ (نبحث عن نافذة اللافتة)
 pub fn is_running() -> bool {
-    unsafe { FindWindowW(w!("WinDesktop2.Osd"), PCWSTR::null()) }.is_ok()
+    unsafe { FindWindowW(w!("DeskTram.Osd"), PCWSTR::null()) }.is_ok()
 }
 
 /// يطلب من النسخة العاملة الخروج.
 pub fn request_quit() -> bool {
-    match unsafe { FindWindowW(w!("WinDesktop2.Osd"), PCWSTR::null()) } {
+    match unsafe { FindWindowW(w!("DeskTram.Osd"), PCWSTR::null()) } {
         Ok(hwnd) => unsafe { PostMessageW(hwnd, WM_CLOSE, WPARAM(0), LPARAM(0)).is_ok() },
         Err(_) => false,
     }
@@ -1438,7 +1485,7 @@ fn log_path() -> std::path::PathBuf {
     let base = std::env::var_os("LOCALAPPDATA")
         .map(std::path::PathBuf::from)
         .unwrap_or_else(std::env::temp_dir);
-    base.join("WinDesktop2").join("log.txt")
+    base.join("DeskTram").join("log.txt")
 }
 
 /// Ø¥Ø¶Ø§ÙØ© Ø³Ø·Ø± Ù…Ø¹ ÙˆÙ‚Øª. ÙŠØ¯ÙˆÙ‘Ø± Ø§Ù„Ù…Ù„Ù Ø¹Ù†Ø¯ 1MB.

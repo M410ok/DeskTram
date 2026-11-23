@@ -71,14 +71,14 @@ HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion
 ## 6. التحقق
 
 ```
-windesktop2 --diagnose
+desktram --diagnose
 ```
 
 يطبع: بناء ويندوز، الملف التعريفي المطابق، نجاح الاتصال بـImmersiveShell، عدد أسطح المكتب،
 والفهرس الحالي. ويُكتب نفس التقرير في:
 
 ```
-%LOCALAPPDATA%\WinDesktop2\diagnose.txt
+%LOCALAPPDATA%\DeskTram\diagnose.txt
 ```
 
 ## 7. سجل التحقق

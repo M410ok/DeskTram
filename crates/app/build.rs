@@ -20,7 +20,7 @@ fn main() {
     };
 
     let out_dir = PathBuf::from(std::env::var("OUT_DIR").expect("OUT_DIR"));
-    let res = out_dir.join("windesktop2.res");
+    let res = out_dir.join("desktram.res");
     let manifest = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR"));
 
     let status = Command::new(&rc)

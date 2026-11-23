@@ -1,4 +1,4 @@
-//! إعدادات المستخدم (`%APPDATA%\WinDesktop2\config.json`).
+//! إعدادات المستخدم (`%APPDATA%\DeskTram\config.json`).
 
 use serde::{Deserialize, Serialize};
 
@@ -98,12 +98,28 @@ impl Config {
         let base = std::env::var_os("APPDATA")
             .map(std::path::PathBuf::from)
             .unwrap_or_else(std::env::temp_dir);
+        base.join("DeskTram").join("config.json")
+    }
+
+    /// مسار الإعدادات القديم (قبل إعادة التسمية) للترحيل التلقائي.
+    pub fn legacy_path() -> std::path::PathBuf {
+        let base = std::env::var_os("APPDATA")
+            .map(std::path::PathBuf::from)
+            .unwrap_or_else(std::env::temp_dir);
         base.join("WinDesktop2").join("config.json")
     }
 
     /// قراءة مع قيم افتراضية عند الفقدان أو التلف (ويُحفظ `.bak`).
     pub fn load() -> Self {
         let path = Self::path();
+        if !path.exists() {
+            if let Ok(text) = std::fs::read_to_string(Self::legacy_path()) {
+                if let Ok(config) = serde_json::from_str::<Self>(&text) {
+                    let _ = config.save();
+                    return config;
+                }
+            }
+        }
         let Ok(text) = std::fs::read_to_string(&path) else {
             return Self::default();
         };
