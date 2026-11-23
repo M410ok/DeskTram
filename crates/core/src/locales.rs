@@ -29,6 +29,7 @@ pub struct Strings {
     pub menu_exit: &'static str,
     pub about_title: &'static str,
     pub about_text: &'static str,
+    pub shortcuts: &'static str,
     pub tray_tip: &'static str,
     pub overlay_hint: &'static str,
     pub unsupported_build: &'static str,
@@ -58,6 +59,20 @@ pub static AR: Strings = Strings {
     menu_exit: "خروج",
     about_title: "عن الأداة",
     about_text: "WinDesktop2 - انقل نوافذ التطبيقات بين أسطح المكتب بالاختصار أو بسحب النافذة إلى أعلى الشاشة.",
+    shortcuts: "اختصارات الأداة:\n\n\
+• Win+Shift+Left / Right\n\
+   نقل النافذة الحالية إلى السطح التالي أو السابق\n\n\
+• Ctrl+Alt (بدون سحب)\n\
+   فتح شريط الأسطح للانتقال فقط\n\n\
+• Ctrl+Alt أثناء سحب نافذة\n\
+   فتح الشريط لنقل النافذة معك\n\n\
+• سحب نافذة إلى أعلى الشاشة\n\
+   يفتح الشريط تلقائيًا\n\n\
+• تمرير الماوس إلى أعلى الشاشة\n\
+   يفتح الشريط للانتقال بدون سحب\n\n\
+• Win+Ctrl+Left / Right\n\
+   اختصار ويندوز الأصلي للانتقال بين الأسطح\n\n\
+ملاحظة: في الواجهة العربية ينعكس اتجاه الأسهم (Left = السطح التالي).",
     tray_tip: "WinDesktop2 - نقل النوافذ بين أسطح المكتب",
     overlay_hint: "أفلت النافذة على سطح المكتب المطلوب",
     unsupported_build: "إصدار ويندوز لديك غير مدعوم في هذه النسخة.",
@@ -87,6 +102,20 @@ pub static EN: Strings = Strings {
     menu_exit: "Exit",
     about_title: "About",
     about_text: "WinDesktop2 - move app windows between virtual desktops with a shortcut or by dragging a window to the top of the screen.",
+    shortcuts: "Shortcuts:\n\n\
+• Win+Shift+Left / Right\n\
+   Move the current window to the next or previous desktop\n\n\
+• Ctrl+Alt (no drag)\n\
+   Open the desktop picker to switch only\n\n\
+• Ctrl+Alt while dragging a window\n\
+   Open the picker to move the window with you\n\n\
+• Drag a window to the top of the screen\n\
+   Opens the picker automatically\n\n\
+• Move the mouse to the top edge\n\
+   Opens the picker without dragging\n\n\
+• Win+Ctrl+Left / Right\n\
+   Windows built-in desktop switching\n\n\
+Note: in Arabic (RTL) the arrow direction is reversed (Left = next desktop).",
     tray_tip: "WinDesktop2 - move windows between desktops",
     overlay_hint: "Drop the window on a desktop",
     unsupported_build: "Your Windows build is not supported by this version.",

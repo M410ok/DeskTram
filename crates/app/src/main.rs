@@ -18,6 +18,7 @@ fn main() {
         Ok(Command::Move(index)) => move_foreground_to(index as u32),
         Ok(Command::Hotkey(kind)) => send_hotkey_command(kind),
         Ok(Command::Menu) => send_menu_command(),
+        Ok(Command::About) => send_simple_command(12, "تم فتح عن الأداة"),
         Ok(Command::Install) => install(),
         Ok(Command::Uninstall) => uninstall(),
         Ok(Command::StartupOn) => set_startup(true),
@@ -81,6 +82,29 @@ fn uninstall() {
             ""
         }
     );
+}
+
+fn send_simple_command(offset: u32, message: &str) {
+    use windows::core::{w, PCWSTR};
+    use windows::Win32::Foundation::{LPARAM, WPARAM};
+    use windows::Win32::UI::WindowsAndMessaging::{FindWindowW, PostMessageW};
+
+    let hwnd = match unsafe { FindWindowW(w!("WinDesktop2.Osd"), PCWSTR::null()) } {
+        Ok(hwnd) => hwnd,
+        Err(_) => {
+            eprintln!("WinDesktop2 غير مشغّل");
+            std::process::exit(3);
+        }
+    };
+    let _ = unsafe {
+        PostMessageW(
+            hwnd,
+            windows::Win32::UI::WindowsAndMessaging::WM_APP + offset,
+            WPARAM(0),
+            LPARAM(0),
+        )
+    };
+    println!("{message}");
 }
 
 fn send_menu_command() {

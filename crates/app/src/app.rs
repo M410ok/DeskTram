@@ -36,8 +36,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
     HWND_TOP, HWND_TOPMOST, MB_ICONINFORMATION, MB_OK, MF_CHECKED, MF_STRING, MSG, SM_CXSCREEN,
     SM_CYSCREEN, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW, SW_HIDE,
     SW_SHOWNOACTIVATE, TPM_NONOTIFY, TPM_RETURNCMD, WH_KEYBOARD_LL, WM_APP, WM_CLOSE, WM_DESTROY,
-    WM_HOTKEY, WM_LBUTTONDBLCLK, WM_PAINT, WM_RBUTTONUP, WM_TIMER, WNDCLASSW, WS_EX_NOACTIVATE,
-    WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
+    WM_HOTKEY, WM_LBUTTONDBLCLK, WM_LBUTTONUP, WM_PAINT, WM_RBUTTONUP, WM_TIMER, WNDCLASSW,
+    WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
 };
 
 use windows::Win32::UI::Accessibility::{SetWinEventHook, UnhookWinEvent, HWINEVENTHOOK};
@@ -61,6 +61,7 @@ const WM_DRAG_END: u32 = WM_APP + 7;
 const WM_NAV_SHOW: u32 = WM_APP + 8;
 const WM_SET_HOTKEY: u32 = WM_APP + 10;
 const WM_OPEN_MENU: u32 = WM_APP + 11;
+const WM_ABOUT: u32 = WM_APP + 12;
 const EVENT_MOVESIZESTART: u32 = 0x000A;
 const EVENT_MOVESIZEEND: u32 = 0x000B;
 const EDGE_BAND_PX: i32 = 24;
@@ -69,6 +70,10 @@ const TRACK_MS: u32 = 16;
 const NAV_DWELL_MS: u32 = 350;
 /// إغلاق تلقائي لشريط التنقّل بعد هذا الوقت.
 const NAV_TIMEOUT_MS: u64 = 8000;
+/// منطقة الحافة (بكسل) التي تفتح الشريط دون سحب.
+const EDGE_HOVER_PX: i32 = 3;
+/// مدة الثبات على الحافة قبل الفتح.
+const EDGE_NAV_DWELL_MS: u32 = 650;
 
 const CMD_STARTUP: usize = 100;
 const CMD_LOGS: usize = 103;
@@ -96,6 +101,8 @@ static NAV_BUTTON_PREV: AtomicBool = AtomicBool::new(false);
 static NAV_STARTED_MS: AtomicU64 = AtomicU64::new(0);
 /// امنع إعادة الفتح حتى يُرفع Ctrl+Alt بعد إجراء.
 static NAV_SUPPRESS: AtomicBool = AtomicBool::new(false);
+/// هل فتح الشريط بتمرير الماوس على الحافة مفعّل؟
+static EDGE_NAV: AtomicBool = AtomicBool::new(true);
 
 struct AppState {
     desktop: VirtualDesktops,
@@ -233,6 +240,7 @@ pub fn run() -> Result<(), String> {
 
     HOOK_HWND.store(hwnd.0 as isize, Ordering::SeqCst);
 
+    EDGE_NAV.store(config.overlay.edge_nav, Ordering::SeqCst);
     let hotkey_mods = combo_mods(&config.hotkey.next);
     HOTKEY_MODS.store(hotkey_mods as isize, Ordering::SeqCst);
 
@@ -277,39 +285,57 @@ pub fn run() -> Result<(), String> {
         });
     }
 
-    // خيط مراقبة: يفتح شريط التنقّل عند ثبات Ctrl+Alt بدون سحب.
+    // خيط مراقبة: يفتح شريط التنقّل عند ثبات Ctrl+Alt أو عند تمرير الماوس على الحافة.
     NAV_HWND.store(hwnd.0 as isize, Ordering::SeqCst);
     std::thread::spawn(move || {
         let mut held: u32 = 0;
+        let mut edge_held: u32 = 0;
         loop {
             std::thread::sleep(std::time::Duration::from_millis(40));
             let target = NAV_HWND.load(Ordering::SeqCst);
             if target == 0 {
                 continue;
             }
+            let (_, cursor_y) = cursor_position();
+            let at_edge = EDGE_NAV.load(Ordering::SeqCst) && cursor_y <= EDGE_HOVER_PX;
             if NAV_SUPPRESS.load(Ordering::SeqCst) {
-                if !ctrl_alt_down() {
+                if !ctrl_alt_down() && !at_edge {
                     NAV_SUPPRESS.store(false, Ordering::SeqCst);
                 }
                 held = 0;
+                edge_held = 0;
                 continue;
             }
             if DRAG_ACTIVE.load(Ordering::SeqCst) || NAV_ACTIVE.load(Ordering::SeqCst) {
                 held = 0;
+                edge_held = 0;
                 continue;
             }
+            let mut open = false;
             if ctrl_alt_down() && !left_button_down() {
                 held += 40;
+                edge_held = 0;
                 if held >= NAV_DWELL_MS {
                     held = 0;
-                    unsafe {
-                        let _ =
-                            PostMessageW(HWND(target as *mut _), WM_NAV_SHOW, WPARAM(0), LPARAM(0));
-                    }
-                    std::thread::sleep(std::time::Duration::from_millis(500));
+                    open = true;
                 }
             } else {
                 held = 0;
+                if at_edge && !left_button_down() {
+                    edge_held += 40;
+                    if edge_held >= EDGE_NAV_DWELL_MS {
+                        edge_held = 0;
+                        open = true;
+                    }
+                } else {
+                    edge_held = 0;
+                }
+            }
+            if open {
+                unsafe {
+                    let _ = PostMessageW(HWND(target as *mut _), WM_NAV_SHOW, WPARAM(0), LPARAM(0));
+                }
+                std::thread::sleep(std::time::Duration::from_millis(500));
             }
         }
     });
@@ -498,6 +524,10 @@ unsafe extern "system" fn wndproc(
             start_drag(HWND(wparam.0 as *mut _));
             LRESULT(0)
         }
+        WM_ABOUT => {
+            show_about(hwnd);
+            LRESULT(0)
+        }
         WM_OPEN_MENU => {
             show_menu(hwnd);
             LRESULT(0)
@@ -538,6 +568,21 @@ unsafe extern "system" fn wndproc(
             }
             if wparam.0 == TIMER_OSD && !PICKER.with(|picker| picker.borrow().visible) {
                 let _ = ShowWindow(hwnd, SW_HIDE);
+            }
+            LRESULT(0)
+        }
+        WM_LBUTTONUP => {
+            if NAV_ACTIVE.load(Ordering::SeqCst) {
+                let (x, y) = cursor_position();
+                if let Some(index) = picker_hit(x, y) {
+                    log_line(&format!("nav click (window) -> desktop {index}"));
+                    STATE.with(|slot| {
+                        if let Some(state) = slot.borrow().as_ref() {
+                            let _ = state.desktop.switch_to(index);
+                        }
+                    });
+                }
+                end_nav();
             }
             LRESULT(0)
         }
@@ -742,7 +787,14 @@ fn show_menu(hwnd: HWND) {
 
 fn show_about(hwnd: HWND) {
     let text = current_strings();
-    let body = wide(text.about_text);
+    let body_text = format!(
+        "{} {}\n\n{}\n\n{}",
+        text.app_name,
+        env!("CARGO_PKG_VERSION"),
+        text.about_text,
+        text.shortcuts
+    );
+    let body = wide(&body_text);
     let title = wide(text.about_title);
     unsafe {
         let _ = MessageBoxW(
@@ -1423,6 +1475,14 @@ fn open_log_folder() {
 }
 
 /* --------------------------- navigate mode (M2b) ------------------------- */
+
+fn cursor_position() -> (i32, i32) {
+    let mut point = POINT::default();
+    unsafe {
+        let _ = GetCursorPos(&mut point);
+    }
+    (point.x, point.y)
+}
 
 fn ctrl_alt_down() -> bool {
     let ctrl = (unsafe { GetAsyncKeyState(0x11) } as u16 & 0x8000) != 0;
