@@ -40,6 +40,9 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 
 use windows::Win32::UI::Accessibility::{SetWinEventHook, UnhookWinEvent, HWINEVENTHOOK};
+use windows::Win32::UI::HiDpi::{
+    GetDpiForSystem, SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
+};
 use windows::Win32::UI::Input::KeyboardAndMouse::{VK_LBUTTON, VK_MENU};
 
 use wd_core::locales::{strings, Lang, Strings};
@@ -100,6 +103,7 @@ struct PickerView {
     cells: Vec<wd_ui::CellRect>,
     hover: Option<u32>,
     names: Vec<String>,
+    accent: u32,
     strip_left: i32,
     strip_top: i32,
 }
@@ -111,6 +115,7 @@ impl PickerView {
             cells: Vec::new(),
             hover: None,
             names: Vec::new(),
+            accent: 0xFF2F_6FEB,
             strip_left: 0,
             strip_top: 0,
         }
@@ -118,6 +123,9 @@ impl PickerView {
 }
 
 pub fn run() -> Result<(), String> {
+    unsafe {
+        let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+    }
     unsafe { SetLastError(WIN32_ERROR(0)) };
     let mutex = unsafe { CreateMutexW(None, true, w!("Local\\WinDesktop2.SingleInstance.2")) }
         .map_err(|err| err.to_string())?;
@@ -817,6 +825,24 @@ fn start_drag(hwnd: HWND) {
 }
 
 fn end_drag() {
+    // Ù‚Ø¯ ÙŠØµÙ„ MOVESIZEEND Ù‚Ø¨Ù„ Ø£Ù† ÙŠØ±Ù‰ Ø§Ù„Ù…Ø¤Ù‚Ù‘Øª Ø±ÙØ¹ Ø§Ù„Ø²Ø±ØŒ Ù„Ø°Ù„Ùƒ Ù†Ø­Ø³Ù… Ø§Ù„Ø¥ÙÙ„Ø§Øª Ù‡Ù†Ø§.
+    let mut point = POINT::default();
+    unsafe {
+        let _ = GetCursorPos(&mut point);
+    }
+    let commit = STATE.with(|slot| {
+        let guard = slot.borrow();
+        let state = guard.as_ref()?;
+        let drag = state.drag.as_ref()?;
+        if !PICKER.with(|picker| picker.borrow().visible) {
+            return None;
+        }
+        let index = picker_hit(point.x, point.y)?;
+        Some((drag.hwnd, index, state.config.overlay.follow_window))
+    });
+    if let Some((target, index, follow)) = commit {
+        commit_picker(target, index, follow);
+    }
     hide_picker();
     STATE.with(|slot| {
         let mut guard = slot.borrow_mut();
@@ -894,7 +920,7 @@ fn track_tick() {
     let dwell_done = edge_started
         .map(|started| started.elapsed().as_millis() as u32 >= overlay.edge_dwell_ms)
         .unwrap_or(false);
-    let modifier_done = mode.modifier_enabled() && win_and_alt_down();
+    let modifier_done = mode != wd_ui::OverlayMode::Off && win_and_alt_down();
 
     let mut now_shown = shown;
     if !shown && (dwell_done || modifier_done) {
@@ -948,7 +974,12 @@ fn show_picker(osd: HWND, _target: HWND, lang: Lang, overlay: &wd_core::config::
         width: unsafe { GetSystemMetrics(SM_CXSCREEN) },
         height: unsafe { GetSystemMetrics(SM_CYSCREEN) },
     };
-    let layout = wd_ui::layout(count, lang == Lang::Ar, screen, overlay);
+    let percent = (unsafe { GetDpiForSystem() } as i32).max(96) * 100 / 96;
+    let mut scaled = overlay.clone();
+    scaled.cell_width = overlay.cell_width * percent / 100;
+    scaled.cell_height = overlay.cell_height * percent / 100;
+    scaled.top_offset_px = overlay.top_offset_px * percent / 100;
+    let layout = wd_ui::layout(count, lang == Lang::Ar, screen, &scaled);
     let text = strings(lang);
     let names: Vec<String> = (0..count)
         .map(|index| format!("{} {}", text.desktop_word, index + 1))
@@ -960,6 +991,7 @@ fn show_picker(osd: HWND, _target: HWND, lang: Lang, overlay: &wd_core::config::
         view.cells = layout.cells.clone();
         view.hover = None;
         view.names = names;
+        view.accent = accent_color();
         view.strip_left = layout.strip.left;
         view.strip_top = layout.strip.top;
     });
@@ -1018,7 +1050,7 @@ fn commit_picker(target: HWND, index: u32, follow: bool) {
 }
 
 fn paint_picker(hdc: windows::Win32::Graphics::Gdi::HDC, client: &RECT) {
-    let (cells, hover, names, left, top) = PICKER.with(|picker| {
+    let (cells, hover, names, left, top, accent) = PICKER.with(|picker| {
         let view = picker.borrow();
         (
             view.cells.clone(),
@@ -1026,6 +1058,7 @@ fn paint_picker(hdc: windows::Win32::Graphics::Gdi::HDC, client: &RECT) {
             view.names.clone(),
             view.strip_left,
             view.strip_top,
+            view.accent,
         )
     });
 
@@ -1043,7 +1076,11 @@ fn paint_picker(hdc: windows::Win32::Graphics::Gdi::HDC, client: &RECT) {
             bottom: cell.bottom - top,
         };
         let hovered = hover == Some(cell.index);
-        let color = if hovered { 0x002F_6FEB } else { 0x002B_2B2B };
+        let color = if hovered {
+            accent & 0x00FF_FFFF
+        } else {
+            0x002B_2B2B
+        };
         let brush = unsafe { CreateSolidBrush(COLORREF(color)) };
         unsafe {
             FillRect(hdc, &rect, brush);
@@ -1051,5 +1088,32 @@ fn paint_picker(hdc: windows::Win32::Graphics::Gdi::HDC, client: &RECT) {
         }
         let label = names.get(cell.index as usize).cloned().unwrap_or_default();
         draw_centered(hdc, &mut rect, &label, 15, 0x00FF_FFFF);
+    }
+}
+
+/// Ù„ÙˆÙ† Ø§Ù„ØªÙ…ÙŠÙŠØ² Ù…Ù† Ø¥Ø¹Ø¯Ø§Ø¯Ø§Øª ÙˆÙŠÙ†Ø¯ÙˆØ² (DWM)ØŒ Ù…Ø¹ Ø¨Ø¯ÙŠÙ„ Ø£Ø²Ø±Ù‚.
+fn accent_color() -> u32 {
+    use windows::Win32::System::Registry::{RegGetValueW, HKEY_CURRENT_USER, RRF_RT_REG_DWORD};
+    let mut value: u32 = 0;
+    let mut size = std::mem::size_of::<u32>() as u32;
+    let status = unsafe {
+        RegGetValueW(
+            HKEY_CURRENT_USER,
+            w!("Software\\Microsoft\\Windows\\DWM"),
+            w!("AccentColor"),
+            RRF_RT_REG_DWORD,
+            None,
+            Some(&mut value as *mut u32 as *mut _),
+            Some(&mut size),
+        )
+    };
+    if status.0 == 0 && value != 0 {
+        let a = (value >> 24) & 0xFF;
+        let b = (value >> 16) & 0xFF;
+        let g = (value >> 8) & 0xFF;
+        let r = value & 0xFF;
+        (a << 24) | (r << 16) | (g << 8) | b
+    } else {
+        0xFF2F_6FEB
     }
 }
