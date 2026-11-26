@@ -1,0 +1,93 @@
+//! نصوص الواجهة (عربي/إنجليزي).
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Lang {
+    Ar,
+    En,
+}
+
+pub struct Strings {
+    pub rtl: bool,
+    pub app_name: &'static str,
+    pub desktop_word: &'static str,
+    pub no_desktop_left: &'static str,
+    pub no_desktop_right: &'static str,
+    pub cannot_move: &'static str,
+    pub service_error: &'static str,
+    pub already_running: &'static str,
+    pub startup_on: &'static str,
+    pub startup_off: &'static str,
+    pub menu_startup: &'static str,
+    pub menu_settings: &'static str,
+    pub menu_about: &'static str,
+    pub menu_exit: &'static str,
+    pub about_title: &'static str,
+    pub about_text: &'static str,
+    pub tray_tip: &'static str,
+    pub overlay_hint: &'static str,
+    pub unsupported_build: &'static str,
+    pub file_explorer: &'static str,
+}
+
+pub static AR: Strings = Strings {
+    rtl: true,
+    app_name: "WinDesktop2",
+    desktop_word: "سطح المكتب",
+    no_desktop_left: "لا يوجد سطح مكتب على اليسار",
+    no_desktop_right: "لا يوجد سطح مكتب على اليمين",
+    cannot_move: "لا يمكن نقل هذه النافذة",
+    service_error: "تعذر الاتصال بخدمة أسطح المكتب في ويندوز. تأكد من أن مستكشف الملفات يعمل ثم أعد المحاولة.",
+    already_running: "الأداة تعمل بالفعل في الخلفية.",
+    startup_on: "تم تفعيل التشغيل مع بدء ويندوز",
+    startup_off: "تم إيقاف التشغيل مع بدء ويندوز",
+    menu_startup: "التشغيل مع بدء ويندوز",
+    menu_settings: "الإعدادات",
+    menu_about: "عن الأداة",
+    menu_exit: "خروج",
+    about_title: "عن الأداة",
+    about_text: "WinDesktop2 - انقل نوافذ التطبيقات بين أسطح المكتب بالاختصار أو بسحب النافذة إلى أعلى الشاشة.",
+    tray_tip: "WinDesktop2 - نقل النوافذ بين أسطح المكتب",
+    overlay_hint: "أفلت النافذة على سطح المكتب المطلوب",
+    unsupported_build: "إصدار ويندوز لديك غير مدعوم في هذه النسخة.",
+    file_explorer: "مستكشف الملفات",
+};
+
+pub static EN: Strings = Strings {
+    rtl: false,
+    app_name: "WinDesktop2",
+    desktop_word: "Desktop",
+    no_desktop_left: "No desktop to the left",
+    no_desktop_right: "No desktop to the right",
+    cannot_move: "This window cannot be moved",
+    service_error: "Could not reach the Windows virtual desktop service. Make sure File Explorer is running.",
+    already_running: "WinDesktop2 is already running in the background.",
+    startup_on: "Enabled: start with Windows",
+    startup_off: "Disabled: no longer starts with Windows",
+    menu_startup: "Start with Windows",
+    menu_settings: "Settings",
+    menu_about: "About",
+    menu_exit: "Exit",
+    about_title: "About",
+    about_text: "WinDesktop2 - move app windows between virtual desktops with a shortcut or by dragging a window to the top of the screen.",
+    tray_tip: "WinDesktop2 - move windows between desktops",
+    overlay_hint: "Drop the window on a desktop",
+    unsupported_build: "Your Windows build is not supported by this version.",
+    file_explorer: "File Explorer",
+};
+
+pub fn strings(lang: Lang) -> &'static Strings {
+    match lang {
+        Lang::Ar => &AR,
+        Lang::En => &EN,
+    }
+}
+
+/// يكتشف لغة واجهة ويندوز من LANGID (العربية = 0x01).
+pub fn detect() -> Lang {
+    let lang_id = unsafe { windows::Win32::Globalization::GetUserDefaultUILanguage() } as u32;
+    if lang_id & 0x03FF == 0x01 {
+        Lang::Ar
+    } else {
+        Lang::En
+    }
+}

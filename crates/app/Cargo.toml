@@ -1,0 +1,16 @@
+[package]
+name = "windesktop2"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "Move windows between virtual desktops (tray + hotkey + OSD)"
+
+[[bin]]
+name = "windesktop2"
+path = "src/main.rs"
+
+[dependencies]
+windows = { workspace = true }
+wd-core = { path = "../core" }
+wd-hooks = { path = "../hooks" }
