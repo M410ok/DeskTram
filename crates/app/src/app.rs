@@ -1,7 +1,7 @@
 //! تطبيق الخلفية: نافذة لافتة + تراي + اختصار + بدء التشغيل.
 
 use std::cell::RefCell;
-use std::sync::atomic::{AtomicIsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicU64, Ordering};
 
 use windows::core::{w, PCWSTR};
 use windows::Win32::Foundation::{
@@ -20,8 +20,8 @@ use windows::Win32::System::Registry::{
 };
 use windows::Win32::System::Threading::CreateMutexW;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    GetAsyncKeyState, RegisterHotKey, UnregisterHotKey, MOD_SHIFT, MOD_WIN, VK_LEFT, VK_LWIN,
-    VK_RIGHT, VK_RWIN, VK_SHIFT,
+    GetAsyncKeyState, RegisterHotKey, UnregisterHotKey, HOT_KEY_MODIFIERS, MOD_ALT, MOD_CONTROL,
+    MOD_SHIFT, MOD_WIN, VK_LEFT, VK_LWIN, VK_RIGHT, VK_RWIN, VK_SHIFT,
 };
 use windows::Win32::UI::Shell::{
     Shell_NotifyIconW, NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NOTIFYICONDATAW,
@@ -57,20 +57,41 @@ const TIMER_TRACK: usize = 2;
 
 const WM_DRAG_START: u32 = WM_APP + 6;
 const WM_DRAG_END: u32 = WM_APP + 7;
+const WM_NAV_SHOW: u32 = WM_APP + 8;
+const WM_SET_HOTKEY: u32 = WM_APP + 10;
 const EVENT_MOVESIZESTART: u32 = 0x000A;
 const EVENT_MOVESIZEEND: u32 = 0x000B;
 const EDGE_BAND_PX: i32 = 24;
 const TRACK_MS: u32 = 16;
+/// ثبات Ctrl+Alt قبل فتح شريط التنقّل.
+const NAV_DWELL_MS: u32 = 350;
+/// إغلاق تلقائي لشريط التنقّل بعد هذا الوقت.
+const NAV_TIMEOUT_MS: u64 = 8000;
 
 const CMD_STARTUP: usize = 100;
 const CMD_LOGS: usize = 103;
 const CMD_ABOUT: usize = 101;
 const CMD_EXIT: usize = 102;
+const CMD_HOTKEY: usize = 105;
+const HK_WIN_SHIFT: usize = 200;
+const HK_CTRL_ALT: usize = 201;
+const HK_CTRL_SHIFT: usize = 202;
 
 const OSD_WIDTH: i32 = 420;
 const OSD_HEIGHT: i32 = 124;
 
 static HOOK_HWND: AtomicIsize = AtomicIsize::new(0);
+/// معدّلات اختصار النقل الحالية (MOD_*).
+static HOTKEY_MODS: AtomicIsize = AtomicIsize::new((MOD_WIN.0 | MOD_SHIFT.0) as isize);
+/// سحب نافذة جارٍ الآن.
+static DRAG_ACTIVE: AtomicBool = AtomicBool::new(false);
+/// شريط التنقّل (بدون سحب) مفتوح.
+static NAV_ACTIVE: AtomicBool = AtomicBool::new(false);
+static NAV_HWND: AtomicIsize = AtomicIsize::new(0);
+static NAV_BUTTON_PREV: AtomicBool = AtomicBool::new(false);
+static NAV_STARTED_MS: AtomicU64 = AtomicU64::new(0);
+/// امنع إعادة الفتح حتى يُرفع Ctrl+Alt بعد إجراء.
+static NAV_SUPPRESS: AtomicBool = AtomicBool::new(false);
 
 struct AppState {
     desktop: VirtualDesktops,
@@ -81,6 +102,7 @@ struct AppState {
     hook: Option<HHOOK>,
     winevent: Option<HWINEVENTHOOK>,
     drag: Option<DragState>,
+    hotkey_mods: u32,
 }
 
 struct DragState {
@@ -137,6 +159,7 @@ pub fn run() -> Result<(), String> {
         return Ok(());
     }
 
+    let first_run = !Config::path().exists();
     let config = Config::load();
     let lang = match config.language.as_str() {
         "ar" => Lang::Ar,
@@ -194,6 +217,9 @@ pub fn run() -> Result<(), String> {
 
     HOOK_HWND.store(hwnd.0 as isize, Ordering::SeqCst);
 
+    let hotkey_mods = combo_mods(&config.hotkey.next);
+    HOTKEY_MODS.store(hotkey_mods as isize, Ordering::SeqCst);
+
     STATE.with(|slot| {
         *slot.borrow_mut() = Some(AppState {
             desktop,
@@ -204,10 +230,66 @@ pub fn run() -> Result<(), String> {
             hook: None,
             winevent: None,
             drag: None,
+            hotkey_mods,
         })
     });
 
-    add_tray_icon(hwnd);
+    log_line(&format!(
+        "hotkey {} free={}",
+        combo_name(hotkey_mods),
+        probe_free(hwnd, hotkey_mods)
+    ));
+    if first_run {
+        let text = strings(lang);
+        let status = if probe_free(hwnd, hotkey_mods) {
+            text.hotkey_free
+        } else {
+            text.hotkey_reserved
+        };
+        let title = format!("{}: {}", text.hotkey_label, combo_name(hotkey_mods));
+        STATE.with(|slot| {
+            if let Some(state) = slot.borrow_mut().as_mut() {
+                show_osd(state, &title, status);
+            }
+        });
+    }
+
+    // خيط مراقبة: يفتح شريط التنقّل عند ثبات Ctrl+Alt بدون سحب.
+    NAV_HWND.store(hwnd.0 as isize, Ordering::SeqCst);
+    std::thread::spawn(move || {
+        let mut held: u32 = 0;
+        loop {
+            std::thread::sleep(std::time::Duration::from_millis(40));
+            let target = NAV_HWND.load(Ordering::SeqCst);
+            if target == 0 {
+                continue;
+            }
+            if NAV_SUPPRESS.load(Ordering::SeqCst) {
+                if !ctrl_alt_down() {
+                    NAV_SUPPRESS.store(false, Ordering::SeqCst);
+                }
+                held = 0;
+                continue;
+            }
+            if DRAG_ACTIVE.load(Ordering::SeqCst) || NAV_ACTIVE.load(Ordering::SeqCst) {
+                held = 0;
+                continue;
+            }
+            if ctrl_alt_down() && !left_button_down() {
+                held += 40;
+                if held >= NAV_DWELL_MS {
+                    held = 0;
+                    unsafe {
+                        let _ =
+                            PostMessageW(HWND(target as *mut _), WM_NAV_SHOW, WPARAM(0), LPARAM(0));
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(500));
+                }
+            } else {
+                held = 0;
+            }
+        }
+    });
 
     // وضع عرض تجريبي للشريط (تشخيص): WD2_DEMO=1
     if std::env::var_os("WD2_DEMO").is_some() {
@@ -222,14 +304,20 @@ pub fn run() -> Result<(), String> {
     }
 
     // الاختصار: RegisterHotKey أولا، ثم الهوك الاحتياطي.
-    let left_ok =
-        unsafe { RegisterHotKey(hwnd, HOTKEY_LEFT_ID, MOD_WIN | MOD_SHIFT, VK_LEFT.0 as u32) }
-            .is_ok();
+    let left_ok = unsafe {
+        RegisterHotKey(
+            hwnd,
+            HOTKEY_LEFT_ID,
+            HOT_KEY_MODIFIERS(hotkey_mods),
+            VK_LEFT.0 as u32,
+        )
+    }
+    .is_ok();
     let right_ok = unsafe {
         RegisterHotKey(
             hwnd,
             HOTKEY_RIGHT_ID,
-            MOD_WIN | MOD_SHIFT,
+            HOT_KEY_MODIFIERS(hotkey_mods),
             VK_RIGHT.0 as u32,
         )
     }
@@ -311,7 +399,10 @@ unsafe extern "system" fn keyboard_hook(code: i32, wparam: WPARAM, lparam: LPARA
         let message = wparam.0 as u32;
         let vk = *(lparam.0 as *const u32);
         let is_arrow = vk == VK_LEFT.0 as u32 || vk == VK_RIGHT.0 as u32;
-        if (message == 0x0100 || message == 0x0104) && is_arrow && win_down() && shift_down() {
+        if (message == 0x0100 || message == 0x0104)
+            && is_arrow
+            && mods_down(HOTKEY_MODS.load(Ordering::SeqCst) as u32)
+        {
             let id = if vk == VK_LEFT.0 as u32 {
                 HOTKEY_LEFT_ID
             } else {
@@ -371,6 +462,21 @@ unsafe extern "system" fn wndproc(
         }
         WM_DRAG_START => {
             start_drag(HWND(wparam.0 as *mut _));
+            LRESULT(0)
+        }
+        WM_SET_HOTKEY => {
+            let mods = match wparam.0 {
+                0 => MOD_WIN.0 | MOD_SHIFT.0,
+                1 => MOD_CONTROL.0 | MOD_ALT.0,
+                _ => MOD_CONTROL.0 | MOD_SHIFT.0,
+            };
+            apply_hotkey(hwnd, mods);
+            LRESULT(0)
+        }
+        WM_NAV_SHOW => {
+            if !DRAG_ACTIVE.load(Ordering::SeqCst) {
+                start_nav(hwnd);
+            }
             LRESULT(0)
         }
         WM_DRAG_END => {
@@ -538,6 +644,7 @@ fn show_menu(hwnd: HWND) {
     let text = current_strings();
     let startup_text = wide(text.menu_startup);
     let logs_text = wide(text.menu_logs);
+    let hotkey_text = wide(text.menu_hotkey);
     let about_text = wide(text.menu_about);
     let exit_text = wide(text.menu_exit);
 
@@ -547,6 +654,7 @@ fn show_menu(hwnd: HWND) {
             let _ = CheckMenuItem(menu, CMD_STARTUP as u32, MF_CHECKED.0);
         }
         let _ = AppendMenuW(menu, MF_STRING, CMD_LOGS, PCWSTR(logs_text.as_ptr()));
+        let _ = AppendMenuW(menu, MF_STRING, CMD_HOTKEY, PCWSTR(hotkey_text.as_ptr()));
         let _ = AppendMenuW(menu, MF_STRING, CMD_ABOUT, PCWSTR(about_text.as_ptr()));
         let _ = AppendMenuW(menu, MF_STRING, CMD_EXIT, PCWSTR(exit_text.as_ptr()));
 
@@ -567,6 +675,7 @@ fn show_menu(hwnd: HWND) {
         match command.0 as usize {
             CMD_STARTUP => toggle_startup(hwnd),
             CMD_LOGS => open_log_folder(),
+            CMD_HOTKEY => show_hotkey_menu(hwnd),
             CMD_ABOUT => show_about(hwnd),
             CMD_EXIT => {
                 let _ = DestroyWindow(hwnd);
@@ -843,9 +952,14 @@ fn start_drag(hwnd: HWND) {
     if hwnd.0.is_null() || wd_core::window::is_shell_window(hwnd) {
         return;
     }
+    // السحب يلغي وضع التنقّل إن كان مفتوحًا.
+    if NAV_ACTIVE.load(Ordering::SeqCst) {
+        end_nav();
+    }
     let Some(rect) = wd_core::window::rect(hwnd) else {
         return;
     };
+    DRAG_ACTIVE.store(true, Ordering::SeqCst);
     STATE.with(|slot| {
         let mut guard = slot.borrow_mut();
         let Some(state) = guard.as_mut() else { return };
@@ -909,6 +1023,10 @@ fn end_drag() {
 }
 
 fn track_tick() {
+    if NAV_ACTIVE.load(Ordering::SeqCst) {
+        nav_tick();
+        return;
+    }
     let mut point = POINT::default();
     unsafe {
         let _ = GetCursorPos(&mut point);
@@ -945,6 +1063,7 @@ fn track_tick() {
         STATE.with(|slot| {
             if let Some(state) = slot.borrow_mut().as_mut() {
                 state.drag = None;
+                DRAG_ACTIVE.store(false, Ordering::SeqCst);
                 unsafe {
                     let _ = KillTimer(state.hwnd, TIMER_TRACK);
                 }
@@ -1244,4 +1363,272 @@ fn open_log_folder() {
     let _ = std::process::Command::new("explorer.exe")
         .arg(format!("/select,{}", path.display()))
         .spawn();
+}
+
+/* --------------------------- navigate mode (M2b) ------------------------- */
+
+fn ctrl_alt_down() -> bool {
+    let ctrl = (unsafe { GetAsyncKeyState(0x11) } as u16 & 0x8000) != 0;
+    let alt = (unsafe { GetAsyncKeyState(VK_MENU.0 as i32) } as u16 & 0x8000) != 0;
+    ctrl && alt
+}
+
+fn left_button_down() -> bool {
+    (unsafe { GetAsyncKeyState(VK_LBUTTON.0 as i32) } as u16 & 0x8000) != 0
+}
+
+fn now_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|value| value.as_millis() as u64)
+        .unwrap_or(0)
+}
+
+fn start_nav(osd: HWND) {
+    if PICKER.with(|picker| picker.borrow().visible) {
+        return;
+    }
+    let (lang, overlay) = STATE.with(|slot| {
+        let guard = slot.borrow();
+        match guard.as_ref() {
+            Some(state) => (state.lang, state.config.overlay.clone()),
+            None => (Lang::Ar, wd_core::config::OverlayConfig::default()),
+        }
+    });
+    NAV_ACTIVE.store(true, Ordering::SeqCst);
+    NAV_BUTTON_PREV.store(false, Ordering::SeqCst);
+    NAV_STARTED_MS.store(now_ms(), Ordering::SeqCst);
+    log_line("nav picker opened");
+    show_picker(osd, osd, lang, &overlay);
+    unsafe {
+        let _ = SetTimer(osd, TIMER_TRACK, TRACK_MS, None);
+    }
+}
+
+fn end_nav() {
+    NAV_ACTIVE.store(false, Ordering::SeqCst);
+    NAV_SUPPRESS.store(true, Ordering::SeqCst);
+    NAV_BUTTON_PREV.store(false, Ordering::SeqCst);
+    hide_picker();
+    let osd = NAV_HWND.load(Ordering::SeqCst);
+    if osd != 0 {
+        unsafe {
+            let _ = KillTimer(HWND(osd as *mut _), TIMER_TRACK);
+        }
+    }
+}
+
+fn nav_tick() {
+    let osd = NAV_HWND.load(Ordering::SeqCst);
+    if osd == 0 {
+        end_nav();
+        return;
+    }
+    let osd = HWND(osd as *mut _);
+
+    let mut point = POINT::default();
+    unsafe {
+        let _ = GetCursorPos(&mut point);
+    }
+    let button = left_button_down();
+    let previous = NAV_BUTTON_PREV.swap(button, Ordering::SeqCst);
+    let hover = picker_hit(point.x, point.y);
+
+    // Esc للإلغاء.
+    let escape = (unsafe { GetAsyncKeyState(0x1B) } as u16 & 0x8000) != 0;
+    if escape {
+        log_line("nav cancel: escape");
+        end_nav();
+        return;
+    }
+
+    // انتهت المهلة.
+    if now_ms().saturating_sub(NAV_STARTED_MS.load(Ordering::SeqCst)) > NAV_TIMEOUT_MS {
+        log_line("nav cancel: timeout");
+        end_nav();
+        return;
+    }
+
+    // نقرة كاملة (ضغط ثم رفع) فوق خلية = انتقال.
+    if previous && !button {
+        if let Some(index) = hover {
+            log_line(&format!("nav switch -> desktop {index}"));
+            STATE.with(|slot| {
+                if let Some(state) = slot.borrow().as_ref() {
+                    let _ = state.desktop.switch_to(index);
+                }
+            });
+        } else {
+            log_line("nav cancel: click outside");
+        }
+        end_nav();
+        return;
+    }
+
+    PICKER.with(|picker| {
+        let mut view = picker.borrow_mut();
+        if view.hover != hover {
+            view.hover = hover;
+            unsafe {
+                let _ = InvalidateRect(osd, None, true);
+            }
+        }
+    });
+}
+
+/* ------------------------- hotkey configuration -------------------------- */
+
+fn combo_mods(text: &str) -> u32 {
+    wd_hooks::HotkeySpec::parse(text)
+        .map(|spec| spec.modifiers)
+        .unwrap_or(MOD_WIN.0 | MOD_SHIFT.0)
+}
+
+fn combo_name(mods: u32) -> &'static str {
+    if mods == MOD_WIN.0 | MOD_SHIFT.0 {
+        "Win+Shift"
+    } else if mods == MOD_CONTROL.0 | MOD_ALT.0 {
+        "Ctrl+Alt"
+    } else if mods == MOD_CONTROL.0 | MOD_SHIFT.0 {
+        "Ctrl+Shift"
+    } else {
+        "مخصص"
+    }
+}
+
+fn mods_down(mask: u32) -> bool {
+    let alt = key_down(VK_MENU.0 as i32);
+    let ctrl = key_down(0x11);
+    let shift = key_down(VK_SHIFT.0 as i32);
+    let win = key_down(VK_LWIN.0 as i32) || key_down(VK_RWIN.0 as i32);
+    (mask & MOD_ALT.0 == 0 || alt)
+        && (mask & MOD_CONTROL.0 == 0 || ctrl)
+        && (mask & MOD_SHIFT.0 == 0 || shift)
+        && (mask & MOD_WIN.0 == 0 || win)
+}
+
+/// هل يمكن تسجيل هذا الاختصار الآن؟ (نحاول ثم نلغي)
+fn probe_free(hwnd: HWND, mods: u32) -> bool {
+    const PROBE_ID: i32 = 9100;
+    let ok = unsafe { RegisterHotKey(hwnd, PROBE_ID, HOT_KEY_MODIFIERS(mods), VK_LEFT.0 as u32) }
+        .is_ok();
+    if ok {
+        unsafe {
+            let _ = UnregisterHotKey(hwnd, PROBE_ID);
+        }
+    }
+    ok
+}
+
+fn ensure_hook(state: &mut AppState) {
+    if state.hook.is_some() {
+        return;
+    }
+    if let Ok(hook) = unsafe { SetWindowsHookExW(WH_KEYBOARD_LL, Some(keyboard_hook), None, 0) } {
+        state.hook = Some(hook);
+    }
+}
+
+fn apply_hotkey(osd: HWND, mods: u32) {
+    unsafe {
+        let _ = UnregisterHotKey(osd, HOTKEY_LEFT_ID);
+        let _ = UnregisterHotKey(osd, HOTKEY_RIGHT_ID);
+    }
+    HOTKEY_MODS.store(mods as isize, Ordering::SeqCst);
+
+    let left = unsafe {
+        RegisterHotKey(
+            osd,
+            HOTKEY_LEFT_ID,
+            HOT_KEY_MODIFIERS(mods),
+            VK_LEFT.0 as u32,
+        )
+    }
+    .is_ok();
+    let right = unsafe {
+        RegisterHotKey(
+            osd,
+            HOTKEY_RIGHT_ID,
+            HOT_KEY_MODIFIERS(mods),
+            VK_RIGHT.0 as u32,
+        )
+    }
+    .is_ok();
+    let registered = left && right;
+
+    STATE.with(|slot| {
+        let mut guard = slot.borrow_mut();
+        let Some(state) = guard.as_mut() else { return };
+        state.hotkey_mods = mods;
+        let name = combo_name(mods);
+        state.config.hotkey.next = format!("{name}+Left");
+        state.config.hotkey.prev = format!("{name}+Right");
+        let _ = state.config.save();
+        if registered {
+            if let Some(hook) = state.hook.take() {
+                unsafe {
+                    let _ = UnhookWindowsHookEx(hook);
+                }
+            }
+        } else {
+            ensure_hook(state);
+        }
+    });
+    log_line(&format!(
+        "hotkey -> {} registered={registered}",
+        combo_name(mods)
+    ));
+}
+
+fn show_hotkey_menu(hwnd: HWND) {
+    let text = current_strings();
+    let menu = match unsafe { CreatePopupMenu() } {
+        Ok(menu) => menu,
+        Err(_) => return,
+    };
+    let current = HOTKEY_MODS.load(Ordering::SeqCst) as u32;
+    let presets = [
+        (HK_WIN_SHIFT, "Win+Shift", MOD_WIN.0 | MOD_SHIFT.0),
+        (HK_CTRL_ALT, "Ctrl+Alt", MOD_CONTROL.0 | MOD_ALT.0),
+        (HK_CTRL_SHIFT, "Ctrl+Shift", MOD_CONTROL.0 | MOD_SHIFT.0),
+    ];
+
+    unsafe {
+        for (id, name, mods) in presets {
+            let status = if mods == current {
+                text.hotkey_current
+            } else if probe_free(hwnd, mods) {
+                text.hotkey_free
+            } else {
+                text.hotkey_reserved
+            };
+            let label = format!("{name}  -  {status}");
+            let wide_label = wide(&label);
+            let _ = AppendMenuW(menu, MF_STRING, id, PCWSTR(wide_label.as_ptr()));
+            if mods == current {
+                let _ = CheckMenuItem(menu, id as u32, MF_CHECKED.0);
+            }
+        }
+
+        let mut point = POINT::default();
+        let _ = GetCursorPos(&mut point);
+        let _ = SetForegroundWindow(hwnd);
+        let command = TrackPopupMenu(
+            menu,
+            TPM_RETURNCMD | TPM_NONOTIFY,
+            point.x,
+            point.y,
+            0,
+            hwnd,
+            None,
+        );
+        let _ = DestroyMenu(menu);
+
+        match command.0 as usize {
+            HK_WIN_SHIFT => apply_hotkey(hwnd, MOD_WIN.0 | MOD_SHIFT.0),
+            HK_CTRL_ALT => apply_hotkey(hwnd, MOD_CONTROL.0 | MOD_ALT.0),
+            HK_CTRL_SHIFT => apply_hotkey(hwnd, MOD_CONTROL.0 | MOD_SHIFT.0),
+            _ => {}
+        }
+    }
 }
