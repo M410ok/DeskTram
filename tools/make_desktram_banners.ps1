@@ -1,9 +1,14 @@
-﻿$ErrorActionPreference = 'Stop'
+﻿param(
+    [string]$IconPath = 'C:\Users\M\Desktop\DeskTram-brand\final\icon\desktram-512.png',
+    [string]$OutDir = 'C:\Users\M\Desktop\DeskTram-brand\final',
+    [string]$Prefix = 'desktram'
+)
+$ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Drawing
 
-$root = 'C:\Users\M\Desktop\DeskTram-brand\final'
-$iconPath = Join-Path $root 'icon\desktram-512.png'
-$icon = [System.Drawing.Image]::FromFile($iconPath)
+$root = $OutDir
+
+$icon = [System.Drawing.Image]::FromFile($IconPath)
 
 $bannerDir = Join-Path $root 'banner'
 $socialDir = Join-Path $root 'social'
@@ -92,9 +97,9 @@ $lightBg = [System.Drawing.Color]::FromArgb(243, 247, 252)
 $lightTitle = [System.Drawing.Color]::FromArgb(11, 27, 43)
 $lightSub = [System.Drawing.Color]::FromArgb(90, 110, 130)
 
-Draw-Banner (Join-Path $bannerDir 'desktram-banner-dark-1280x640.png') $darkBg $darkTitle $darkSub $darkTitle
-Draw-Banner (Join-Path $bannerDir 'desktram-banner-light-1280x640.png') $lightBg $lightTitle $lightSub $lightTitle
-Draw-Square (Join-Path $socialDir 'desktram-square-1080.png')
+Draw-Banner (Join-Path $bannerDir ($Prefix + '-banner-dark-1280x640.png')) $darkBg $darkTitle $darkSub $darkTitle
+Draw-Banner (Join-Path $bannerDir ($Prefix + '-banner-light-1280x640.png')) $lightBg $lightTitle $lightSub $lightTitle
+Draw-Square (Join-Path $socialDir ($Prefix + '-square-1080.png'))
 
 $icon.Dispose()
 "saved: $bannerDir, $socialDir"
