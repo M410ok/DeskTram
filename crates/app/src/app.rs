@@ -384,10 +384,8 @@ unsafe extern "system" fn wndproc(
                 track_tick();
                 return LRESULT(0);
             }
-            if wparam.0 == TIMER_OSD {
-                if !PICKER.with(|picker| picker.borrow().visible) {
-                    let _ = ShowWindow(hwnd, SW_HIDE);
-                }
+            if wparam.0 == TIMER_OSD && !PICKER.with(|picker| picker.borrow().visible) {
+                let _ = ShowWindow(hwnd, SW_HIDE);
             }
             LRESULT(0)
         }
