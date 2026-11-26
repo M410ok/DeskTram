@@ -63,6 +63,7 @@ const EDGE_BAND_PX: i32 = 24;
 const TRACK_MS: u32 = 16;
 
 const CMD_STARTUP: usize = 100;
+const CMD_LOGS: usize = 103;
 const CMD_ABOUT: usize = 101;
 const CMD_EXIT: usize = 102;
 
@@ -147,6 +148,14 @@ pub fn run() -> Result<(), String> {
         "reversed" => true,
         _ => lang == Lang::Ar,
     };
+
+    log_line(&format!(
+        "start v{} build {} lang {:?} reversed {}",
+        env!("CARGO_PKG_VERSION"),
+        wd_core::builds::current_build(),
+        lang,
+        reversed
+    ));
 
     let desktop = open_desktops()?;
 
@@ -516,6 +525,7 @@ fn show_menu(hwnd: HWND) {
 
     let text = current_strings();
     let startup_text = wide(text.menu_startup);
+    let logs_text = wide(text.menu_logs);
     let about_text = wide(text.menu_about);
     let exit_text = wide(text.menu_exit);
 
@@ -524,6 +534,7 @@ fn show_menu(hwnd: HWND) {
         if is_startup_enabled() {
             let _ = CheckMenuItem(menu, CMD_STARTUP as u32, MF_CHECKED.0);
         }
+        let _ = AppendMenuW(menu, MF_STRING, CMD_LOGS, PCWSTR(logs_text.as_ptr()));
         let _ = AppendMenuW(menu, MF_STRING, CMD_ABOUT, PCWSTR(about_text.as_ptr()));
         let _ = AppendMenuW(menu, MF_STRING, CMD_EXIT, PCWSTR(exit_text.as_ptr()));
 
@@ -543,6 +554,7 @@ fn show_menu(hwnd: HWND) {
 
         match command.0 as usize {
             CMD_STARTUP => toggle_startup(hwnd),
+            CMD_LOGS => open_log_folder(),
             CMD_ABOUT => show_about(hwnd),
             CMD_EXIT => {
                 let _ = DestroyWindow(hwnd);
@@ -742,6 +754,10 @@ fn request_move(direction: i32) {
             return;
         }
 
+        log_line(&format!(
+            "hotkey move {:?} -> {} ({})",
+            text.desktop_word, target, app_name
+        ));
         match state.desktop.move_window(hwnd, target as u32) {
             Ok(()) => {
                 let title = format!("{} {}", text.desktop_word, target + 1);
@@ -1044,6 +1060,7 @@ fn picker_hit(x: i32, y: i32) -> Option<u32> {
 }
 
 fn commit_picker(target: HWND, index: u32, follow: bool, start_rect: RECT) {
+    log_line(&format!("picker commit -> desktop {index} follow {follow}"));
     STATE.with(|slot| {
         let guard = slot.borrow();
         let Some(state) = guard.as_ref() else { return };
@@ -1138,4 +1155,47 @@ fn accent_color() -> u32 {
     } else {
         0x00EB_6F2F
     }
+}
+
+/* -------------------------------- logging ------------------------------- */
+
+/// Ù…Ø³Ø§Ø± Ù…Ù„Ù Ø§Ù„Ø³Ø¬Ù„.
+fn log_path() -> std::path::PathBuf {
+    let base = std::env::var_os("LOCALAPPDATA")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(std::env::temp_dir);
+    base.join("WinDesktop2").join("log.txt")
+}
+
+/// Ø¥Ø¶Ø§ÙØ© Ø³Ø·Ø± Ù…Ø¹ ÙˆÙ‚Øª. ÙŠØ¯ÙˆÙ‘Ø± Ø§Ù„Ù…Ù„Ù Ø¹Ù†Ø¯ 1MB.
+fn log_line(message: &str) {
+    use std::io::Write;
+    let path = log_path();
+    if let Some(dir) = path.parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    if let Ok(meta) = std::fs::metadata(&path) {
+        if meta.len() > 1_000_000 {
+            let _ = std::fs::rename(&path, path.with_extension("old.txt"));
+        }
+    }
+    if let Ok(mut file) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(&path)
+    {
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|value| value.as_secs())
+            .unwrap_or(0);
+        let _ = writeln!(file, "[{stamp}] {message}");
+    }
+}
+
+fn open_log_folder() {
+    let path = log_path();
+    let _ = std::fs::create_dir_all(path.parent().unwrap_or(std::path::Path::new(".")));
+    let _ = std::process::Command::new("explorer.exe")
+        .arg(format!("/select,{}", path.display()))
+        .spawn();
 }
