@@ -842,6 +842,15 @@ fn start_drag(hwnd: HWND) {
     STATE.with(|slot| {
         let mut guard = slot.borrow_mut();
         let Some(state) = guard.as_mut() else { return };
+        log_line(&format!(
+            "drag start hwnd={:?} zoomed={} rect=({},{},{},{})",
+            hwnd.0,
+            unsafe { IsZoomed(hwnd).as_bool() },
+            rect.left,
+            rect.top,
+            rect.right,
+            rect.bottom
+        ));
         state.drag = Some(DragState {
             hwnd,
             start_rect: rect,
@@ -856,6 +865,8 @@ fn start_drag(hwnd: HWND) {
 }
 
 fn end_drag() {
+    let down = (unsafe { GetAsyncKeyState(VK_LBUTTON.0 as i32) } as u16 & 0x8000) != 0;
+    log_line(&format!("drag end button_down={down}"));
     // Ù‚Ø¯ ÙŠØµÙ„ MOVESIZEEND Ù‚Ø¨Ù„ Ø£Ù† ÙŠØ±Ù‰ Ø§Ù„Ù…Ø¤Ù‚Ù‘Øª Ø±ÙØ¹ Ø§Ù„Ø²Ø±ØŒ Ù„Ø°Ù„Ùƒ Ù†Ø­Ø³Ù… Ø§Ù„Ø¥ÙÙ„Ø§Øª Ù‡Ù†Ø§.
     let mut point = POINT::default();
     unsafe {
