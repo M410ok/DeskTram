@@ -14,3 +14,4 @@ path = "src/main.rs"
 windows = { workspace = true }
 wd-core = { path = "../core" }
 wd-hooks = { path = "../hooks" }
+wd-ui = { path = "../ui" }

@@ -154,6 +154,7 @@ version = "0.1.0"
 dependencies = [
  "wd-core",
  "wd-hooks",
+ "wd-ui",
  "windows",
 ]
 
