@@ -4,7 +4,8 @@
 
 A small, dependency-free Windows tray app written in Rust. It makes moving windows
 between virtual desktops as fast as moving them with the mouse, and it works in both
-Arabic (RTL) and English.
+Arabic (RTL) and English. It is especially useful on laptops and single-monitor setups,
+where virtual desktops replace a second screen.
 
 ![DeskTram](docs/banner.png)
 
