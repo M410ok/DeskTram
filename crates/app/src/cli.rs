@@ -15,6 +15,8 @@ pub enum Command {
     Settings,
     /// يفتح قائمة التراي عند مؤشر الفأرة (بديل لو الأيقونة مخفية).
     Menu,
+    /// يعرض نافذة "عن الأداة" مع الاختصارات.
+    About,
     /// يغيّر اختصار النقل في النسخة العاملة: 0=Win+Shift, 1=Ctrl+Alt, 2=Ctrl+Shift.
     Hotkey(i32),
     Help,
@@ -40,6 +42,7 @@ impl Command {
             "--drag-probe" => Self::DragProbe,
             "--settings" => Self::Settings,
             "--menu" => Self::Menu,
+            "--about" => Self::About,
             "--hotkey" => match it.next().as_deref() {
                 Some("win+shift") => Self::Hotkey(0),
                 Some("ctrl+alt") => Self::Hotkey(1),

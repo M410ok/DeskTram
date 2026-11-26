@@ -42,6 +42,8 @@ pub struct OverlayConfig {
     pub cell_width: i32,
     pub cell_height: i32,
     pub max_cells: u32,
+    /// فتح شريط التنقّل عند تمرير الماوس على أعلى الشاشة (بدون سحب).
+    pub edge_nav: bool,
 }
 
 impl Default for Config {
@@ -86,6 +88,7 @@ impl Default for OverlayConfig {
             cell_width: 180,
             cell_height: 120,
             max_cells: 8,
+            edge_nav: true,
         }
     }
 }
