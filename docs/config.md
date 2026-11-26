@@ -1,6 +1,6 @@
 # الإعدادات
 
-الملف: `%APPDATA%\WinDesktop2\config.json` (UTF-8).
+الملف: `%APPDATA%\DeskTram\config.json` (UTF-8).
 
 ## 1. مثال كامل
 
@@ -74,7 +74,7 @@
 
 لا يُخزَّن في `config.json`، بل حالة حقيقية:
 
-- مفعّل = قيمة تحت `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` باسم `WinDesktop2`.
-- القيمة: `"C:\path\windesktop2.exe" --run`.
+- مفعّل = قيمة تحت `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` باسم `DeskTram`.
+- القيمة: `"C:\path\desktram.exe" --run`.
 - ميزة على اختصار `.lnk`: تدعم المسارات العربية بلا مشاكل ترميز.
 - قائمة التراي تقرأ الحالة الفعلية عند كل فتح، لا من الإعدادات.

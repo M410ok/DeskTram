@@ -66,16 +66,16 @@ app  ──▶ ui ──▶ core
 
 - أخطاء COM تُغلّف في `CoreError` (AccessDenied, RpcFailed, UnsupportedBuild…).
 - فشل RPC (بعد إعادة تشغيل المستكشف) → `reset()` وإعادة محاولة واحدة.
-- كل خطأ يُسجّل في `%LOCALAPPDATA%\WinDesktop2\log.txt` (تدوير عند 1MB).
+- كل خطأ يُسجّل في `%LOCALAPPDATA%\DeskTram\log.txt` (تدوير عند 1MB).
 - رسائل المستخدم مترجمة، ولا تُعرض تفاصيل تقنية إلا في `--diagnose`.
 
 ## 8. الإعدادات والتشغيل
 
-- المسار: `%APPDATA%\WinDesktop2\config.json` (انظر `config.md`).
+- المسار: `%APPDATA%\DeskTram\config.json` (انظر `config.md`).
 - الملف يُقرأ عند البدء، ويُعاد تحميله عند حفظه من نافذة الإعدادات (watch بسيط على mtime).
 - التشغيل مع ويندوز: قيمة نصية في `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`
   بدل اختصار `.lnk` — تتجنّب مشكلة المسارات العربية نهائيًا.
-- نسخة واحدة: `CreateMutexW` باسم `Local\WinDesktop2.SingleInstance`،
+- نسخة واحدة: `CreateMutexW` باسم `Local\DeskTram.SingleInstance`،
   ونقل أوامر `--settings` إلى النسخة العاملة عبر Named Pipe (لاحقًا؛ الآن رسالة «يعمل بالفعل»).
 
 ## 9. اللغات

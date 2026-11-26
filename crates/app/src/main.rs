@@ -1,4 +1,4 @@
-//! WinDesktop2 - نقطة الدخول.
+//! DeskTram - نقطة الدخول.
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 #![allow(dead_code)]
@@ -11,7 +11,7 @@ use wd_core::VirtualDesktops;
 
 fn main() {
     match Command::parse(std::env::args().skip(1)) {
-        Ok(Command::Version) => println!("WinDesktop2 {}", env!("CARGO_PKG_VERSION")),
+        Ok(Command::Version) => println!("DeskTram {}", env!("CARGO_PKG_VERSION")),
         Ok(Command::Help) => cli::print_help(),
         Ok(Command::Diagnose) => diagnose(),
         Ok(Command::DragProbe) => drag_probe(),
@@ -89,10 +89,10 @@ fn send_simple_command(offset: u32, message: &str) {
     use windows::Win32::Foundation::{LPARAM, WPARAM};
     use windows::Win32::UI::WindowsAndMessaging::{FindWindowW, PostMessageW};
 
-    let hwnd = match unsafe { FindWindowW(w!("WinDesktop2.Osd"), PCWSTR::null()) } {
+    let hwnd = match unsafe { FindWindowW(w!("DeskTram.Osd"), PCWSTR::null()) } {
         Ok(hwnd) => hwnd,
         Err(_) => {
-            eprintln!("WinDesktop2 غير مشغّل");
+            eprintln!("DeskTram غير مشغّل");
             std::process::exit(3);
         }
     };
@@ -112,10 +112,10 @@ fn send_menu_command() {
     use windows::Win32::Foundation::{LPARAM, WPARAM};
     use windows::Win32::UI::WindowsAndMessaging::{FindWindowW, PostMessageW};
 
-    let hwnd = match unsafe { FindWindowW(w!("WinDesktop2.Osd"), PCWSTR::null()) } {
+    let hwnd = match unsafe { FindWindowW(w!("DeskTram.Osd"), PCWSTR::null()) } {
         Ok(hwnd) => hwnd,
         Err(_) => {
-            eprintln!("WinDesktop2 غير مشغّل");
+            eprintln!("DeskTram غير مشغّل");
             std::process::exit(3);
         }
     };
@@ -135,10 +135,10 @@ fn send_hotkey_command(kind: i32) {
     use windows::Win32::Foundation::{LPARAM, WPARAM};
     use windows::Win32::UI::WindowsAndMessaging::{FindWindowW, PostMessageW};
 
-    let hwnd = match unsafe { FindWindowW(w!("WinDesktop2.Osd"), PCWSTR::null()) } {
+    let hwnd = match unsafe { FindWindowW(w!("DeskTram.Osd"), PCWSTR::null()) } {
         Ok(hwnd) => hwnd,
         Err(_) => {
-            eprintln!("WinDesktop2 غير مشغّل");
+            eprintln!("DeskTram غير مشغّل");
             std::process::exit(3);
         }
     };
@@ -162,7 +162,7 @@ fn diagnose() {
     use std::fmt::Write as _;
 
     let mut out = String::new();
-    let _ = writeln!(out, "WinDesktop2 {}", env!("CARGO_PKG_VERSION"));
+    let _ = writeln!(out, "DeskTram {}", env!("CARGO_PKG_VERSION"));
 
     let build = wd_core::builds::current_build();
     let _ = writeln!(out, "Windows build      : {build}");
@@ -224,7 +224,7 @@ fn finish_report(text: &str) {
     let base = std::env::var_os("LOCALAPPDATA")
         .map(std::path::PathBuf::from)
         .unwrap_or_else(std::env::temp_dir);
-    let dir = base.join("WinDesktop2");
+    let dir = base.join("DeskTram");
     let _ = std::fs::create_dir_all(&dir);
     let path = dir.join("diagnose.txt");
     let _ = std::fs::write(&path, text);

@@ -38,12 +38,13 @@ pub struct Strings {
 
 pub static AR: Strings = Strings {
     rtl: true,
-    app_name: "WinDesktop2",
+    app_name: "DeskTram",
     desktop_word: "سطح المكتب",
     no_desktop_left: "لا يوجد سطح مكتب على اليسار",
     no_desktop_right: "لا يوجد سطح مكتب على اليمين",
     cannot_move: "لا يمكن نقل هذه النافذة",
-    service_error: "تعذر الاتصال بخدمة أسطح المكتب في ويندوز. تأكد من أن مستكشف الملفات يعمل ثم أعد المحاولة.",
+    service_error:
+        "تعذر الاتصال بخدمة أسطح المكتب في ويندوز. تأكد من أن مستكشف الملفات يعمل ثم أعد المحاولة.",
     already_running: "الأداة تعمل بالفعل في الخلفية.",
     startup_on: "تم تفعيل التشغيل مع بدء ويندوز",
     startup_off: "تم إيقاف التشغيل مع بدء ويندوز",
@@ -58,7 +59,8 @@ pub static AR: Strings = Strings {
     menu_about: "عن الأداة",
     menu_exit: "خروج",
     about_title: "عن الأداة",
-    about_text: "WinDesktop2 - انقل نوافذ التطبيقات بين أسطح المكتب بالاختصار أو بسحب النافذة إلى أعلى الشاشة.",
+    about_text:
+        "DeskTram - انقل نوافذ التطبيقات بين أسطح المكتب بالاختصار أو بسحب النافذة إلى أعلى الشاشة.",
     shortcuts: "اختصارات لوحة المفاتيح:\n\n\
 • Win+Ctrl+Left / Right\n\
    الانتقال بين أسطح المكتب (اختصار ويندوز الأصلي)\n\n\
@@ -75,7 +77,7 @@ pub static AR: Strings = Strings {
 • تمرير الماوس إلى أعلى الشاشة\n\
    يفتح الشريط للانتقال بدون سحب\n\n\
 ملاحظة: في الواجهة العربية ينعكس اتجاه الأسهم (Left = السطح التالي).",
-    tray_tip: "WinDesktop2 - نقل النوافذ بين أسطح المكتب",
+    tray_tip: "DeskTram - نقل النوافذ بين أسطح المكتب",
     overlay_hint: "أفلت النافذة على سطح المكتب المطلوب",
     unsupported_build: "إصدار ويندوز لديك غير مدعوم في هذه النسخة.",
     file_explorer: "مستكشف الملفات",
@@ -83,13 +85,13 @@ pub static AR: Strings = Strings {
 
 pub static EN: Strings = Strings {
     rtl: false,
-    app_name: "WinDesktop2",
+    app_name: "DeskTram",
     desktop_word: "Desktop",
     no_desktop_left: "No desktop to the left",
     no_desktop_right: "No desktop to the right",
     cannot_move: "This window cannot be moved",
     service_error: "Could not reach the Windows virtual desktop service. Make sure File Explorer is running.",
-    already_running: "WinDesktop2 is already running in the background.",
+    already_running: "DeskTram is already running in the background.",
     startup_on: "Enabled: start with Windows",
     startup_off: "Disabled: no longer starts with Windows",
     menu_startup: "Start with Windows",
@@ -103,7 +105,7 @@ pub static EN: Strings = Strings {
     menu_about: "About",
     menu_exit: "Exit",
     about_title: "About",
-    about_text: "WinDesktop2 - move app windows between virtual desktops with a shortcut or by dragging a window to the top of the screen.",
+    about_text: "DeskTram - move app windows between virtual desktops with a shortcut or by dragging a window to the top of the screen.",
     shortcuts: "Keyboard shortcuts:\n\n\
 • Win+Ctrl+Left / Right\n\
    Switch between virtual desktops (Windows built-in)\n\n\
@@ -120,7 +122,7 @@ With the mouse:\n\n\
 • Move the mouse to the top edge\n\
    Opens the picker without dragging\n\n\
 Note: in Arabic (RTL) the arrow direction is reversed (Left = next desktop).",
-    tray_tip: "WinDesktop2 - move windows between desktops",
+    tray_tip: "DeskTram - move windows between desktops",
     overlay_hint: "Drop the window on a desktop",
     unsupported_build: "Your Windows build is not supported by this version.",
     file_explorer: "File Explorer",
