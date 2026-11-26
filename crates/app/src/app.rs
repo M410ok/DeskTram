@@ -24,20 +24,22 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
     MOD_SHIFT, MOD_WIN, VK_LEFT, VK_LWIN, VK_RIGHT, VK_RWIN, VK_SHIFT,
 };
 use windows::Win32::UI::Shell::{
-    Shell_NotifyIconW, NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NOTIFYICONDATAW,
+    Shell_NotifyIconW, NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NIM_MODIFY,
+    NOTIFYICONDATAW,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CallNextHookEx, CheckMenuItem, CreatePopupMenu, CreateWindowExW, DefWindowProcW,
     DestroyMenu, DestroyWindow, DispatchMessageW, FindWindowW, GetClientRect, GetCursorPos,
     GetMessageW, GetSystemMetrics, GetWindowRect, IsWindowVisible, IsZoomed, KillTimer, LoadIconW,
     MessageBoxW, PostMessageW, PostQuitMessage, RegisterClassW, RegisterWindowMessageW,
-    SetForegroundWindow, SetTimer, SetWindowPos, SetWindowsHookExW, ShowWindow, TrackPopupMenu,
-    TranslateMessage, UnhookWindowsHookEx, CS_HREDRAW, CS_VREDRAW, CW_USEDEFAULT, HHOOK, HICON,
-    HWND_TOP, HWND_TOPMOST, MB_ICONINFORMATION, MB_OK, MF_CHECKED, MF_STRING, MSG, SM_CXSCREEN,
-    SM_CYSCREEN, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW, SW_HIDE,
-    SW_SHOWNOACTIVATE, TPM_NONOTIFY, TPM_RETURNCMD, WH_KEYBOARD_LL, WM_APP, WM_CLOSE, WM_DESTROY,
-    WM_HOTKEY, WM_LBUTTONDBLCLK, WM_LBUTTONUP, WM_PAINT, WM_RBUTTONUP, WM_TIMER, WNDCLASSW,
-    WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
+    SendMessageW, SetForegroundWindow, SetTimer, SetWindowPos, SetWindowsHookExW, ShowWindow,
+    TrackPopupMenu, TranslateMessage, UnhookWindowsHookEx, CS_HREDRAW, CS_VREDRAW, CW_USEDEFAULT,
+    HHOOK, HICON, HWND_TOP, HWND_TOPMOST, ICON_BIG, ICON_SMALL, MB_ICONINFORMATION, MB_OK,
+    MF_CHECKED, MF_STRING, MSG, SM_CXSCREEN, SM_CYSCREEN, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
+    SWP_NOZORDER, SWP_SHOWWINDOW, SW_HIDE, SW_SHOWNOACTIVATE, TPM_NONOTIFY, TPM_RETURNCMD,
+    WH_KEYBOARD_LL, WM_APP, WM_CLOSE, WM_DESTROY, WM_HOTKEY, WM_LBUTTONDBLCLK, WM_LBUTTONUP,
+    WM_PAINT, WM_RBUTTONUP, WM_SETICON, WM_SETTINGCHANGE, WM_TIMER, WNDCLASSW, WS_EX_NOACTIVATE,
+    WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
 };
 
 use windows::Win32::UI::Accessibility::{SetWinEventHook, UnhookWinEvent, HWINEVENTHOOK};
@@ -86,6 +88,9 @@ const HK_CTRL_SHIFT: usize = 202;
 
 const OSD_WIDTH: i32 = 420;
 const OSD_HEIGHT: i32 = 124;
+
+/// نسخة معاينة (تبني باسم/قفل مختلف حتى تعمل بجانب الأصلية).
+const PREVIEW: bool = option_env!("DESKTRAM_PREVIEW").is_some();
 
 static HOOK_HWND: AtomicIsize = AtomicIsize::new(0);
 /// معدّلات اختصار النقل الحالية (MOD_*).
@@ -162,8 +167,12 @@ pub fn run() -> Result<(), String> {
         let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     }
     unsafe { SetLastError(WIN32_ERROR(0)) };
-    let mutex = unsafe { CreateMutexW(None, true, w!("Local\\DeskTram.SingleInstance")) }
-        .map_err(|err| err.to_string())?;
+    let mutex_name = if PREVIEW {
+        w!("Local\\DeskTram.Preview.SingleInstance")
+    } else {
+        w!("Local\\DeskTram.SingleInstance")
+    };
+    let mutex = unsafe { CreateMutexW(None, true, mutex_name) }.map_err(|err| err.to_string())?;
     let _ = mutex;
 
     if unsafe { GetLastError() } == ERROR_ALREADY_EXISTS {
@@ -208,12 +217,16 @@ pub fn run() -> Result<(), String> {
 
     let instance = unsafe { GetModuleHandleW(None) }.map_err(|err| err.to_string())?;
 
-    let class_name = w!("DeskTram.Osd");
+    let class_name = if PREVIEW {
+        w!("DeskTram.Preview.Osd")
+    } else {
+        w!("DeskTram.Osd")
+    };
     let window_class = WNDCLASSW {
         style: CS_HREDRAW | CS_VREDRAW,
         lpfnWndProc: Some(wndproc),
         hInstance: HINSTANCE(instance.0),
-        hIcon: app_icon(),
+        hIcon: themed_icon(),
         lpszClassName: class_name,
         ..Default::default()
     };
@@ -225,7 +238,11 @@ pub fn run() -> Result<(), String> {
         CreateWindowExW(
             WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TOPMOST,
             class_name,
-            w!("DeskTram"),
+            if PREVIEW {
+                w!("DeskTram Preview")
+            } else {
+                w!("DeskTram")
+            },
             WS_POPUP,
             CW_USEDEFAULT,
             CW_USEDEFAULT,
@@ -266,6 +283,10 @@ pub fn run() -> Result<(), String> {
         }
     }
 
+    log_line(&format!(
+        "theme light={} preview={PREVIEW}",
+        system_uses_light_theme()
+    ));
     log_line(&format!(
         "hotkey {} free={}",
         combo_name(hotkey_mods),
@@ -587,6 +608,10 @@ unsafe extern "system" fn wndproc(
             }
             LRESULT(0)
         }
+        WM_SETTINGCHANGE => {
+            refresh_theme_icons(hwnd);
+            LRESULT(0)
+        }
         WM_PAINT => {
             paint(hwnd);
             LRESULT(0)
@@ -681,7 +706,7 @@ fn add_tray_icon(hwnd: HWND) -> bool {
         uID: 1,
         uFlags: NIF_MESSAGE | NIF_ICON | NIF_TIP,
         uCallbackMessage: WM_TRAY,
-        hIcon: app_icon(),
+        hIcon: themed_icon(),
         ..Default::default()
     };
     copy_wide(&mut data.szTip, text.tray_tip);
@@ -703,6 +728,70 @@ fn remove_tray_icon(hwnd: HWND) {
     }
 }
 
+/// هل يستخدم ويندوز الوضع الفاتح؟
+fn system_uses_light_theme() -> bool {
+    use windows::Win32::System::Registry::{RegGetValueW, RRF_RT_REG_DWORD};
+
+    let mut value: u32 = 0;
+    let mut size = std::mem::size_of::<u32>() as u32;
+    let status = unsafe {
+        RegGetValueW(
+            HKEY_CURRENT_USER,
+            w!("Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize"),
+            w!("SystemUsesLightTheme"),
+            RRF_RT_REG_DWORD,
+            None,
+            Some(&mut value as *mut u32 as *mut _),
+            Some(&mut size),
+        )
+    };
+    status.0 == 0 && value == 1
+}
+
+/// أيقونة الشعار حسب الثيم: أبيض للداكن، أزرق للفاتح.
+fn themed_icon() -> HICON {
+    let resource = if system_uses_light_theme() {
+        PCWSTR(3 as *const u16)
+    } else {
+        PCWSTR(2 as *const u16)
+    };
+    unsafe {
+        let module = GetModuleHandleW(None).unwrap_or_default();
+        LoadIconW(HINSTANCE(module.0), resource).unwrap_or_default()
+    }
+}
+
+/// يحدّث أيقونة النافذة والتراي عند تغيير ثيم ويندوز.
+fn refresh_theme_icons(hwnd: HWND) {
+    let icon = themed_icon();
+    unsafe {
+        let _ = SendMessageW(
+            hwnd,
+            WM_SETICON,
+            WPARAM(ICON_BIG as usize),
+            LPARAM(icon.0 as isize),
+        );
+        let _ = SendMessageW(
+            hwnd,
+            WM_SETICON,
+            WPARAM(ICON_SMALL as usize),
+            LPARAM(icon.0 as isize),
+        );
+        let data = NOTIFYICONDATAW {
+            cbSize: std::mem::size_of::<NOTIFYICONDATAW>() as u32,
+            hWnd: hwnd,
+            uID: 1,
+            uFlags: NIF_ICON,
+            hIcon: icon,
+            ..Default::default()
+        };
+        let _ = Shell_NotifyIconW(NIM_MODIFY, &data);
+    }
+    log_line(&format!(
+        "theme refreshed light={}",
+        system_uses_light_theme()
+    ));
+}
 /// أيقونة التطبيق المضمّنة في الملف (المعرّف 1 في app.rc).
 fn app_icon() -> HICON {
     unsafe {
