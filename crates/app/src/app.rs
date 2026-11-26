@@ -29,15 +29,15 @@ use windows::Win32::UI::Shell::{
 use windows::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CallNextHookEx, CheckMenuItem, CreatePopupMenu, CreateWindowExW, DefWindowProcW,
     DestroyMenu, DestroyWindow, DispatchMessageW, FindWindowW, GetClientRect, GetCursorPos,
-    GetMessageW, GetSystemMetrics, IsZoomed, KillTimer, LoadIconW, MessageBoxW, PostMessageW,
-    PostQuitMessage, RegisterClassW, SetForegroundWindow, SetTimer, SetWindowPos,
-    SetWindowsHookExW, ShowWindow, TrackPopupMenu, TranslateMessage, UnhookWindowsHookEx,
-    CS_HREDRAW, CS_VREDRAW, CW_USEDEFAULT, HHOOK, HWND_TOP, HWND_TOPMOST, IDI_APPLICATION,
-    MB_ICONINFORMATION, MB_OK, MF_CHECKED, MF_STRING, MSG, SM_CXSCREEN, SM_CYSCREEN,
-    SWP_NOACTIVATE, SWP_NOZORDER, SWP_SHOWWINDOW, SW_HIDE, SW_SHOWNOACTIVATE, TPM_NONOTIFY,
-    TPM_RETURNCMD, WH_KEYBOARD_LL, WM_APP, WM_CLOSE, WM_DESTROY, WM_HOTKEY, WM_LBUTTONDBLCLK,
-    WM_PAINT, WM_RBUTTONUP, WM_TIMER, WNDCLASSW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
-    WS_POPUP,
+    GetMessageW, GetSystemMetrics, GetWindowRect, IsWindowVisible, IsZoomed, KillTimer, LoadIconW,
+    MessageBoxW, PostMessageW, PostQuitMessage, RegisterClassW, SetForegroundWindow, SetTimer,
+    SetWindowPos, SetWindowsHookExW, ShowWindow, TrackPopupMenu, TranslateMessage,
+    UnhookWindowsHookEx, CS_HREDRAW, CS_VREDRAW, CW_USEDEFAULT, HHOOK, HWND_TOP, HWND_TOPMOST,
+    IDI_APPLICATION, MB_ICONINFORMATION, MB_OK, MF_CHECKED, MF_STRING, MSG, SM_CXSCREEN,
+    SM_CYSCREEN, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW, SW_HIDE,
+    SW_SHOWNOACTIVATE, TPM_NONOTIFY, TPM_RETURNCMD, WH_KEYBOARD_LL, WM_APP, WM_CLOSE, WM_DESTROY,
+    WM_HOTKEY, WM_LBUTTONDBLCLK, WM_PAINT, WM_RBUTTONUP, WM_TIMER, WNDCLASSW, WS_EX_NOACTIVATE,
+    WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
 };
 
 use windows::Win32::UI::Accessibility::{SetWinEventHook, UnhookWinEvent, HWINEVENTHOOK};
@@ -208,6 +208,18 @@ pub fn run() -> Result<(), String> {
     });
 
     add_tray_icon(hwnd);
+
+    // وضع عرض تجريبي للشريط (تشخيص): WD2_DEMO=1
+    if std::env::var_os("WD2_DEMO").is_some() {
+        let (demo_lang, demo_overlay) = STATE.with(|slot| {
+            let guard = slot.borrow();
+            match guard.as_ref() {
+                Some(state) => (state.lang, state.config.overlay.clone()),
+                None => (Lang::Ar, wd_core::config::OverlayConfig::default()),
+            }
+        });
+        show_picker(hwnd, hwnd, demo_lang, &demo_overlay);
+    }
 
     // الاختصار: RegisterHotKey أولا، ثم الهوك الاحتياطي.
     let left_ok =
@@ -925,6 +937,7 @@ fn track_tick() {
     };
 
     if !button_down {
+        log_line(&format!("tick: button up -> clear (shown={shown})"));
         if shown {
             if let Some(index) = hover {
                 commit_picker(target, index, overlay.follow_window, start_rect);
@@ -942,15 +955,8 @@ fn track_tick() {
         return;
     }
 
-    // ØªØºÙŠÙŠØ± Ø§Ù„Ø­Ø¬Ù… Ù„ÙŠØ³ Ù†Ù‚Ù„Ù‹Ø§: Ù†Ù„ØºÙŠ Ø¥Ø°Ø§ ØªØºÙŠÙ‘Ø± Ø­Ø¬Ù… Ø§Ù„Ù†Ø§ÙØ°Ø©.
-    if let Some(current) = wd_core::window::rect(target) {
-        let size_changed = (current.right - current.left) != (start_rect.right - start_rect.left)
-            || (current.bottom - current.top) != (start_rect.bottom - start_rect.top);
-        if size_changed {
-            end_drag();
-            return;
-        }
-    }
+    // لا نلغي الجلسة عند تغيّر الحجم: إرجاع النافذة المكبّرة يغيّر الحجم
+    // أثناء السحب نفسه، وكان ذلك يقتل الجلسة قبل أول نبضة.
 
     let mode = wd_ui::OverlayMode::parse(&overlay.mode);
     let in_band = point.y <= EDGE_BAND_PX;
@@ -1005,6 +1011,7 @@ fn ctrl_and_alt_down() -> bool {
 }
 
 fn show_picker(osd: HWND, _target: HWND, lang: Lang, overlay: &wd_core::config::OverlayConfig) {
+    log_line("show_picker entered");
     let count = STATE.with(|slot| {
         slot.borrow()
             .as_ref()
@@ -1051,7 +1058,30 @@ fn show_picker(osd: HWND, _target: HWND, lang: Lang, overlay: &wd_core::config::
         );
         let _ = KillTimer(osd, TIMER_OSD);
         let _ = ShowWindow(osd, SW_SHOWNOACTIVATE);
-        let _ = InvalidateRect(osd, None, true);
+        let _ = SetWindowPos(
+            osd,
+            HWND_TOPMOST,
+            0,
+            0,
+            0,
+            0,
+            SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+        );
+        let _ = UpdateWindow(osd);
+        let mut actual = RECT::default();
+        let _ = GetWindowRect(osd, &mut actual);
+        log_line(&format!(
+            "picker rect=({},{},{},{}) visible={} actual=({},{},{},{})",
+            layout.strip.left,
+            layout.strip.top,
+            layout.strip.width(),
+            layout.strip.height(),
+            IsWindowVisible(osd).as_bool(),
+            actual.left,
+            actual.top,
+            actual.right,
+            actual.bottom
+        ));
     }
 }
 
