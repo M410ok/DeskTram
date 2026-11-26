@@ -362,7 +362,9 @@ unsafe extern "system" fn wndproc(
                 return LRESULT(0);
             }
             if wparam.0 == TIMER_OSD {
-                let _ = ShowWindow(hwnd, SW_HIDE);
+                if !PICKER.with(|picker| picker.borrow().visible) {
+                    let _ = ShowWindow(hwnd, SW_HIDE);
+                }
             }
             LRESULT(0)
         }
@@ -751,6 +753,7 @@ fn request_move(direction: i32) {
 }
 
 fn show_osd(state: &mut AppState, title: &str, subtitle: &str) {
+    PICKER.with(|picker| picker.borrow_mut().visible = false);
     OSD_TEXT.with(|text| *text.borrow_mut() = (title.to_string(), subtitle.to_string()));
 
     let screen_width = unsafe { GetSystemMetrics(SM_CXSCREEN) };
@@ -1012,6 +1015,7 @@ fn show_picker(osd: HWND, _target: HWND, lang: Lang, overlay: &wd_core::config::
             layout.strip.height(),
             SWP_NOACTIVATE | SWP_SHOWWINDOW,
         );
+        let _ = KillTimer(osd, TIMER_OSD);
         let _ = ShowWindow(osd, SW_SHOWNOACTIVATE);
         let _ = InvalidateRect(osd, None, true);
     }
