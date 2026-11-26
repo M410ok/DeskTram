@@ -14,32 +14,26 @@ use windows::Win32::Graphics::Gdi::{
     DT_VCENTER, HGDIOBJ, PAINTSTRUCT, TRANSPARENT,
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
-use windows::Win32::System::Registry::{
-    RegCloseKey, RegCreateKeyExW, RegDeleteValueW, RegOpenKeyExW, RegSetValueExW, HKEY,
-    HKEY_CURRENT_USER, KEY_SET_VALUE, REG_OPTION_NON_VOLATILE, REG_SZ,
-};
 use windows::Win32::System::Threading::CreateMutexW;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetAsyncKeyState, RegisterHotKey, UnregisterHotKey, HOT_KEY_MODIFIERS, MOD_ALT, MOD_CONTROL,
     MOD_SHIFT, MOD_WIN, VK_LEFT, VK_LWIN, VK_RIGHT, VK_RWIN, VK_SHIFT,
 };
 use windows::Win32::UI::Shell::{
-    Shell_NotifyIconW, NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NIM_MODIFY,
-    NOTIFYICONDATAW,
+    Shell_NotifyIconW, NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NOTIFYICONDATAW,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CallNextHookEx, CheckMenuItem, CreatePopupMenu, CreateWindowExW, DefWindowProcW,
     DestroyMenu, DestroyWindow, DispatchMessageW, FindWindowW, GetClientRect, GetCursorPos,
     GetMessageW, GetSystemMetrics, GetWindowRect, IsWindowVisible, IsZoomed, KillTimer, LoadIconW,
     MessageBoxW, PostMessageW, PostQuitMessage, RegisterClassW, RegisterWindowMessageW,
-    SendMessageW, SetForegroundWindow, SetTimer, SetWindowPos, SetWindowsHookExW, ShowWindow,
-    TrackPopupMenu, TranslateMessage, UnhookWindowsHookEx, CS_HREDRAW, CS_VREDRAW, CW_USEDEFAULT,
-    HHOOK, HICON, HWND_TOP, HWND_TOPMOST, ICON_BIG, ICON_SMALL, MB_ICONINFORMATION, MB_OK,
-    MF_CHECKED, MF_STRING, MSG, SM_CXSCREEN, SM_CYSCREEN, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
-    SWP_NOZORDER, SWP_SHOWWINDOW, SW_HIDE, SW_SHOWNOACTIVATE, TPM_NONOTIFY, TPM_RETURNCMD,
-    WH_KEYBOARD_LL, WM_APP, WM_CLOSE, WM_DESTROY, WM_HOTKEY, WM_LBUTTONDBLCLK, WM_LBUTTONUP,
-    WM_PAINT, WM_RBUTTONUP, WM_SETICON, WM_SETTINGCHANGE, WM_TIMER, WNDCLASSW, WS_EX_NOACTIVATE,
-    WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
+    SetForegroundWindow, SetTimer, SetWindowPos, SetWindowsHookExW, ShowWindow, TrackPopupMenu,
+    TranslateMessage, UnhookWindowsHookEx, CS_HREDRAW, CS_VREDRAW, CW_USEDEFAULT, HHOOK, HICON,
+    HWND_TOP, HWND_TOPMOST, MB_ICONINFORMATION, MB_OK, MF_CHECKED, MF_STRING, MSG, SM_CXSCREEN,
+    SM_CYSCREEN, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW, SW_HIDE,
+    SW_SHOWNOACTIVATE, TPM_NONOTIFY, TPM_RETURNCMD, WH_KEYBOARD_LL, WM_APP, WM_CLOSE, WM_DESTROY,
+    WM_HOTKEY, WM_LBUTTONDBLCLK, WM_LBUTTONUP, WM_PAINT, WM_RBUTTONUP, WM_SETTINGCHANGE, WM_TIMER,
+    WNDCLASSW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
 };
 
 use windows::Win32::UI::Accessibility::{SetWinEventHook, UnhookWinEvent, HWINEVENTHOOK};
@@ -48,6 +42,10 @@ use windows::Win32::UI::HiDpi::{
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::{VK_LBUTTON, VK_MENU};
 
+use crate::log::{log_line, open_log_folder};
+pub use crate::startup::set_startup;
+use crate::startup::{disable_startup, enable_startup, is_startup_enabled, migrate_startup};
+use crate::theme::{refresh_theme_icons, system_uses_light_theme, themed_icon};
 use wd_core::locales::{strings, Lang, Strings};
 use wd_core::{Config, VirtualDesktops};
 
@@ -729,70 +727,6 @@ fn remove_tray_icon(hwnd: HWND) {
 }
 
 /// هل يستخدم ويندوز الوضع الفاتح؟
-fn system_uses_light_theme() -> bool {
-    use windows::Win32::System::Registry::{RegGetValueW, RRF_RT_REG_DWORD};
-
-    let mut value: u32 = 0;
-    let mut size = std::mem::size_of::<u32>() as u32;
-    let status = unsafe {
-        RegGetValueW(
-            HKEY_CURRENT_USER,
-            w!("Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize"),
-            w!("SystemUsesLightTheme"),
-            RRF_RT_REG_DWORD,
-            None,
-            Some(&mut value as *mut u32 as *mut _),
-            Some(&mut size),
-        )
-    };
-    status.0 == 0 && value == 1
-}
-
-/// أيقونة الشعار حسب الثيم: أبيض للداكن، أزرق للفاتح.
-fn themed_icon() -> HICON {
-    let resource = if system_uses_light_theme() {
-        PCWSTR(3 as *const u16)
-    } else {
-        PCWSTR(2 as *const u16)
-    };
-    unsafe {
-        let module = GetModuleHandleW(None).unwrap_or_default();
-        LoadIconW(HINSTANCE(module.0), resource).unwrap_or_default()
-    }
-}
-
-/// يحدّث أيقونة النافذة والتراي عند تغيير ثيم ويندوز.
-fn refresh_theme_icons(hwnd: HWND) {
-    let icon = themed_icon();
-    unsafe {
-        let _ = SendMessageW(
-            hwnd,
-            WM_SETICON,
-            WPARAM(ICON_BIG as usize),
-            LPARAM(icon.0 as isize),
-        );
-        let _ = SendMessageW(
-            hwnd,
-            WM_SETICON,
-            WPARAM(ICON_SMALL as usize),
-            LPARAM(icon.0 as isize),
-        );
-        let data = NOTIFYICONDATAW {
-            cbSize: std::mem::size_of::<NOTIFYICONDATAW>() as u32,
-            hWnd: hwnd,
-            uID: 1,
-            uFlags: NIF_ICON,
-            hIcon: icon,
-            ..Default::default()
-        };
-        let _ = Shell_NotifyIconW(NIM_MODIFY, &data);
-    }
-    log_line(&format!(
-        "theme refreshed light={}",
-        system_uses_light_theme()
-    ));
-}
-/// أيقونة التطبيق المضمّنة في الملف (المعرّف 1 في app.rc).
 fn app_icon() -> HICON {
     unsafe {
         let module = GetModuleHandleW(None).unwrap_or_default();
@@ -812,7 +746,7 @@ fn copy_wide(destination: &mut [u16], text: &str) {
     destination[index] = 0;
 }
 
-fn current_strings() -> &'static Strings {
+pub(crate) fn current_strings() -> &'static Strings {
     STATE.with(|slot| {
         slot.borrow()
             .as_ref()
@@ -821,7 +755,7 @@ fn current_strings() -> &'static Strings {
     })
 }
 
-fn wide(text: &str) -> Vec<u16> {
+pub(crate) fn wide(text: &str) -> Vec<u16> {
     text.encode_utf16().chain(std::iter::once(0)).collect()
 }
 
@@ -924,150 +858,6 @@ fn toggle_startup(hwnd: HWND) {
     }
 }
 
-fn startup_value_name() -> PCWSTR {
-    w!("DeskTram")
-}
-
-fn legacy_startup_value_name() -> PCWSTR {
-    w!("WinDesktop2")
-}
-
-/// ينقل تسجيل بدء التشغيل من الاسم القديم إلى الجديد.
-fn migrate_startup() {
-    use windows::Win32::System::Registry::{RegGetValueW, RRF_RT_REG_SZ};
-
-    let mut size = 0u32;
-    let present = unsafe {
-        RegGetValueW(
-            HKEY_CURRENT_USER,
-            startup_key_path(),
-            legacy_startup_value_name(),
-            RRF_RT_REG_SZ,
-            None,
-            None,
-            Some(&mut size),
-        )
-    }
-    .0 == 0;
-    if !present {
-        return;
-    }
-
-    let mut key = HKEY::default();
-    let status = unsafe {
-        RegOpenKeyExW(
-            HKEY_CURRENT_USER,
-            startup_key_path(),
-            0,
-            KEY_SET_VALUE,
-            &mut key,
-        )
-    };
-    if status.0 == 0 {
-        unsafe {
-            let _ = RegDeleteValueW(key, legacy_startup_value_name());
-            let _ = RegCloseKey(key);
-        }
-    }
-    if enable_startup().is_ok() {
-        log_line("migrated autostart from WinDesktop2 to DeskTram");
-    }
-}
-
-fn startup_key_path() -> PCWSTR {
-    w!("Software\\Microsoft\\Windows\\CurrentVersion\\Run")
-}
-
-fn is_startup_enabled() -> bool {
-    use windows::Win32::System::Registry::{RegGetValueW, RRF_RT_REG_SZ};
-    let mut size = 0u32;
-    let status = unsafe {
-        RegGetValueW(
-            HKEY_CURRENT_USER,
-            startup_key_path(),
-            startup_value_name(),
-            RRF_RT_REG_SZ,
-            None,
-            None,
-            Some(&mut size),
-        )
-    };
-    status.0 == 0
-}
-
-fn enable_startup() -> Result<(), String> {
-    let exe = std::env::current_exe().map_err(|err| err.to_string())?;
-    let command = format!("\"{}\" --run", exe.display());
-    let wide_command: Vec<u16> = command.encode_utf16().chain(std::iter::once(0)).collect();
-    let bytes = unsafe {
-        std::slice::from_raw_parts(wide_command.as_ptr() as *const u8, wide_command.len() * 2)
-    };
-
-    let mut key = HKEY::default();
-    let status = unsafe {
-        RegCreateKeyExW(
-            HKEY_CURRENT_USER,
-            startup_key_path(),
-            0,
-            PCWSTR::null(),
-            REG_OPTION_NON_VOLATILE,
-            KEY_SET_VALUE,
-            None,
-            &mut key,
-            None,
-        )
-    };
-    if status.0 != 0 {
-        return Err(format!("RegCreateKeyExW 0x{:08X}", status.0));
-    }
-    let status = unsafe { RegSetValueExW(key, startup_value_name(), 0, REG_SZ, Some(bytes)) };
-    unsafe {
-        let _ = RegCloseKey(key);
-    }
-    if status.0 != 0 {
-        return Err(format!("RegSetValueExW 0x{:08X}", status.0));
-    }
-    Ok(())
-}
-
-fn disable_startup() -> Result<(), String> {
-    let mut key = HKEY::default();
-    let status = unsafe {
-        RegOpenKeyExW(
-            HKEY_CURRENT_USER,
-            startup_key_path(),
-            0,
-            KEY_SET_VALUE,
-            &mut key,
-        )
-    };
-    if status.0 != 0 {
-        return Ok(());
-    }
-    let status = unsafe { RegDeleteValueW(key, startup_value_name()) };
-    unsafe {
-        let _ = RegCloseKey(key);
-    }
-    // 2 = ERROR_FILE_NOT_FOUND: القيمة غير موجودة أصلًا.
-    if status.0 != 0 && status.0 != 2 {
-        return Err(format!("RegDeleteValueW 0x{:08X}", status.0));
-    }
-    Ok(())
-}
-
-pub fn set_startup(enabled: bool) -> Result<(), String> {
-    if enabled {
-        enable_startup()
-    } else {
-        disable_startup()
-    }
-}
-
-pub fn startup_enabled() -> bool {
-    is_startup_enabled()
-}
-
-/// هل نسخة أخرى تعمل الآن؟ (نبحث عن نافذة اللافتة)
 pub fn is_running() -> bool {
     unsafe { FindWindowW(w!("DeskTram.Osd"), PCWSTR::null()) }.is_ok()
 }
@@ -1565,49 +1355,6 @@ fn accent_color() -> u32 {
     } else {
         0x00EB_6F2F
     }
-}
-
-/* -------------------------------- logging ------------------------------- */
-
-/// Ù…Ø³Ø§Ø± Ù…Ù„Ù Ø§Ù„Ø³Ø¬Ù„.
-fn log_path() -> std::path::PathBuf {
-    let base = std::env::var_os("LOCALAPPDATA")
-        .map(std::path::PathBuf::from)
-        .unwrap_or_else(std::env::temp_dir);
-    base.join("DeskTram").join("log.txt")
-}
-
-/// Ø¥Ø¶Ø§ÙØ© Ø³Ø·Ø± Ù…Ø¹ ÙˆÙ‚Øª. ÙŠØ¯ÙˆÙ‘Ø± Ø§Ù„Ù…Ù„Ù Ø¹Ù†Ø¯ 1MB.
-fn log_line(message: &str) {
-    use std::io::Write;
-    let path = log_path();
-    if let Some(dir) = path.parent() {
-        let _ = std::fs::create_dir_all(dir);
-    }
-    if let Ok(meta) = std::fs::metadata(&path) {
-        if meta.len() > 1_000_000 {
-            let _ = std::fs::rename(&path, path.with_extension("old.txt"));
-        }
-    }
-    if let Ok(mut file) = std::fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(&path)
-    {
-        let stamp = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|value| value.as_secs())
-            .unwrap_or(0);
-        let _ = writeln!(file, "[{stamp}] {message}");
-    }
-}
-
-fn open_log_folder() {
-    let path = log_path();
-    let _ = std::fs::create_dir_all(path.parent().unwrap_or(std::path::Path::new(".")));
-    let _ = std::process::Command::new("explorer.exe")
-        .arg(format!("/select,{}", path.display()))
-        .spawn();
 }
 
 /* --------------------------- navigate mode (M2b) ------------------------- */
