@@ -32,12 +32,12 @@ use windows::Win32::UI::WindowsAndMessaging::{
     GetMessageW, GetSystemMetrics, GetWindowRect, IsWindowVisible, IsZoomed, KillTimer, LoadIconW,
     MessageBoxW, PostMessageW, PostQuitMessage, RegisterClassW, RegisterWindowMessageW,
     SetForegroundWindow, SetTimer, SetWindowPos, SetWindowsHookExW, ShowWindow, TrackPopupMenu,
-    TranslateMessage, UnhookWindowsHookEx, CS_HREDRAW, CS_VREDRAW, CW_USEDEFAULT, HHOOK, HWND_TOP,
-    HWND_TOPMOST, IDI_APPLICATION, MB_ICONINFORMATION, MB_OK, MF_CHECKED, MF_STRING, MSG,
-    SM_CXSCREEN, SM_CYSCREEN, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW,
-    SW_HIDE, SW_SHOWNOACTIVATE, TPM_NONOTIFY, TPM_RETURNCMD, WH_KEYBOARD_LL, WM_APP, WM_CLOSE,
-    WM_DESTROY, WM_HOTKEY, WM_LBUTTONDBLCLK, WM_PAINT, WM_RBUTTONUP, WM_TIMER, WNDCLASSW,
-    WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
+    TranslateMessage, UnhookWindowsHookEx, CS_HREDRAW, CS_VREDRAW, CW_USEDEFAULT, HHOOK, HICON,
+    HWND_TOP, HWND_TOPMOST, MB_ICONINFORMATION, MB_OK, MF_CHECKED, MF_STRING, MSG, SM_CXSCREEN,
+    SM_CYSCREEN, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW, SW_HIDE,
+    SW_SHOWNOACTIVATE, TPM_NONOTIFY, TPM_RETURNCMD, WH_KEYBOARD_LL, WM_APP, WM_CLOSE, WM_DESTROY,
+    WM_HOTKEY, WM_LBUTTONDBLCLK, WM_PAINT, WM_RBUTTONUP, WM_TIMER, WNDCLASSW, WS_EX_NOACTIVATE,
+    WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
 };
 
 use windows::Win32::UI::Accessibility::{SetWinEventHook, UnhookWinEvent, HWINEVENTHOOK};
@@ -205,7 +205,7 @@ pub fn run() -> Result<(), String> {
         style: CS_HREDRAW | CS_VREDRAW,
         lpfnWndProc: Some(wndproc),
         hInstance: HINSTANCE(instance.0),
-        hIcon: unsafe { LoadIconW(HINSTANCE::default(), IDI_APPLICATION) }.unwrap_or_default(),
+        hIcon: app_icon(),
         lpszClassName: class_name,
         ..Default::default()
     };
@@ -632,7 +632,7 @@ fn add_tray_icon(hwnd: HWND) -> bool {
         uID: 1,
         uFlags: NIF_MESSAGE | NIF_ICON | NIF_TIP,
         uCallbackMessage: WM_TRAY,
-        hIcon: unsafe { LoadIconW(HINSTANCE::default(), IDI_APPLICATION) }.unwrap_or_default(),
+        hIcon: app_icon(),
         ..Default::default()
     };
     copy_wide(&mut data.szTip, text.tray_tip);
@@ -651,6 +651,14 @@ fn remove_tray_icon(hwnd: HWND) {
     };
     unsafe {
         let _ = Shell_NotifyIconW(NIM_DELETE, &data);
+    }
+}
+
+/// أيقونة التطبيق المضمّنة في الملف (المعرّف 1 في app.rc).
+fn app_icon() -> HICON {
+    unsafe {
+        let module = GetModuleHandleW(None).unwrap_or_default();
+        LoadIconW(HINSTANCE(module.0), PCWSTR(1 as *const u16)).unwrap_or_default()
     }
 }
 
