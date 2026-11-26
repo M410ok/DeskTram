@@ -1508,6 +1508,12 @@ fn nav_tick() {
 
     // نقرة كاملة (ضغط ثم رفع) فوق خلية = انتقال.
     if previous && !button {
+        log_line(&format!(
+            "nav click at ({},{}) hover={hover:?} cells={}",
+            point.x,
+            point.y,
+            PICKER.with(|picker| picker.borrow().cells.len())
+        ));
         if let Some(index) = hover {
             log_line(&format!("nav switch -> desktop {index}"));
             STATE.with(|slot| {
