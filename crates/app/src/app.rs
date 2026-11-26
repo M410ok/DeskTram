@@ -362,12 +362,9 @@ unsafe extern "system" fn wndproc(
             LRESULT(0)
         }
         WM_DRAG_END => {
-            // النافذة المكبّرة: ويندوز ينهي الحلقة القديمة ويبدأ جديدة،
-            // فنهمل النهاية ما دام الزر مضغوطًا.
-            let down = (unsafe { GetAsyncKeyState(VK_LBUTTON.0 as i32) } as u16 & 0x8000) != 0;
-            if !down {
-                end_drag();
-            }
+            // لا ننهِ الجلسة هنا: ويندوز يرسل MOVESIZEEND أثناء إرجاع نافذة
+            // مكبّرة (والزر ما زال مضغوطًا). المؤقّت هو من يقرر النهاية.
+            log_line("drag end event (ignored; timer decides)");
             LRESULT(0)
         }
         WM_TIMER => {
