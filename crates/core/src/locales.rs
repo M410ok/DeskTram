@@ -59,19 +59,21 @@ pub static AR: Strings = Strings {
     menu_exit: "خروج",
     about_title: "عن الأداة",
     about_text: "WinDesktop2 - انقل نوافذ التطبيقات بين أسطح المكتب بالاختصار أو بسحب النافذة إلى أعلى الشاشة.",
-    shortcuts: "اختصارات الأداة:\n\n\
+    shortcuts: "اختصارات لوحة المفاتيح:\n\n\
+• Win+Ctrl+Left / Right\n\
+   الانتقال بين أسطح المكتب (اختصار ويندوز الأصلي)\n\n\
 • Win+Shift+Left / Right\n\
-   نقل النافذة الحالية إلى السطح التالي أو السابق\n\n\
-• Ctrl+Alt (بدون سحب)\n\
-   فتح شريط الأسطح للانتقال فقط\n\n\
-• Ctrl+Alt أثناء سحب نافذة\n\
-   فتح الشريط لنقل النافذة معك\n\n\
-• سحب نافذة إلى أعلى الشاشة\n\
+   نقل التطبيق الحالي إلى السطح التالي أو السابق\n\n\
+• Ctrl+Alt بدون سحب تطبيق\n\
+   يفتح شريط الانتقال (تنقّل فقط)\n\n\
+• Ctrl+Alt مع سحب تطبيق\n\
+   يفتح الشريط لنقل التطبيق معك\n\n\
+────────────────────\n\n\
+باستخدام الماوس:\n\n\
+• سحب تطبيق إلى أعلى الشاشة\n\
    يفتح الشريط تلقائيًا\n\n\
 • تمرير الماوس إلى أعلى الشاشة\n\
    يفتح الشريط للانتقال بدون سحب\n\n\
-• Win+Ctrl+Left / Right\n\
-   اختصار ويندوز الأصلي للانتقال بين الأسطح\n\n\
 ملاحظة: في الواجهة العربية ينعكس اتجاه الأسهم (Left = السطح التالي).",
     tray_tip: "WinDesktop2 - نقل النوافذ بين أسطح المكتب",
     overlay_hint: "أفلت النافذة على سطح المكتب المطلوب",
@@ -102,19 +104,21 @@ pub static EN: Strings = Strings {
     menu_exit: "Exit",
     about_title: "About",
     about_text: "WinDesktop2 - move app windows between virtual desktops with a shortcut or by dragging a window to the top of the screen.",
-    shortcuts: "Shortcuts:\n\n\
+    shortcuts: "Keyboard shortcuts:\n\n\
+• Win+Ctrl+Left / Right\n\
+   Switch between virtual desktops (Windows built-in)\n\n\
 • Win+Shift+Left / Right\n\
-   Move the current window to the next or previous desktop\n\n\
-• Ctrl+Alt (no drag)\n\
-   Open the desktop picker to switch only\n\n\
-• Ctrl+Alt while dragging a window\n\
-   Open the picker to move the window with you\n\n\
-• Drag a window to the top of the screen\n\
+   Move the current app to the next or previous desktop\n\n\
+• Ctrl+Alt without dragging\n\
+   Opens the picker (switch only)\n\n\
+• Ctrl+Alt while dragging an app\n\
+   Opens the picker to move the app with you\n\n\
+────────────────────\n\n\
+With the mouse:\n\n\
+• Drag an app to the top of the screen\n\
    Opens the picker automatically\n\n\
 • Move the mouse to the top edge\n\
    Opens the picker without dragging\n\n\
-• Win+Ctrl+Left / Right\n\
-   Windows built-in desktop switching\n\n\
 Note: in Arabic (RTL) the arrow direction is reversed (Left = next desktop).",
     tray_tip: "WinDesktop2 - move windows between desktops",
     overlay_hint: "Drop the window on a desktop",
