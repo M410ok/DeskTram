@@ -483,7 +483,10 @@ unsafe extern "system" fn wndproc(
         }
         WM_TRAY => {
             let event = lparam.0 as u32;
-            log_line(&format!("tray event 0x{event:04X}"));
+            // لا نسجّل حركات الماوس (0x0200) حتى لا يتضخم السجل.
+            if matches!(event, 0x0202 | 0x0203 | 0x0205) {
+                log_line(&format!("tray event 0x{event:04X}"));
+            }
             if event == WM_RBUTTONUP {
                 show_menu(hwnd);
             } else if event == WM_LBUTTONDBLCLK {
@@ -1278,6 +1281,8 @@ fn picker_hit(x: i32, y: i32) -> Option<u32> {
 
 fn commit_picker(target: HWND, index: u32, follow: bool, start_rect: RECT) {
     log_line(&format!("picker commit -> desktop {index} follow {follow}"));
+    // لا نعيد فتح شريط التنقّل فورًا بعد الإفلات لو كان Ctrl+Alt ما زال مضغوطًا.
+    NAV_SUPPRESS.store(true, Ordering::SeqCst);
     STATE.with(|slot| {
         let guard = slot.borrow();
         let Some(state) = guard.as_ref() else { return };
