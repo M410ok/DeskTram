@@ -141,6 +141,7 @@ struct PickerView {
     cells: Vec<wd_ui::CellRect>,
     hover: Option<u32>,
     current: Option<u32>,
+    header_base: String,
     names: Vec<String>,
     accent: u32,
     strip_left: i32,
@@ -154,6 +155,7 @@ impl PickerView {
             cells: Vec::new(),
             hover: None,
             current: None,
+            header_base: String::new(),
             names: Vec::new(),
             accent: 0x00EB_6F2F,
             strip_left: 0,
@@ -1195,6 +1197,11 @@ fn show_picker(osd: HWND, _target: HWND, lang: Lang, overlay: &wd_core::config::
         view.cells = layout.cells.clone();
         view.hover = None;
         view.current = current;
+        view.header_base = if DRAG_ACTIVE.load(Ordering::SeqCst) {
+            format!("{} {}", text.mode_move, wd_core::window::app_name(_target))
+        } else {
+            text.mode_switch.to_string()
+        };
         view.names = names;
         view.accent = accent_color();
         view.strip_left = layout.strip.left;
@@ -1337,7 +1344,7 @@ fn paint_picker(hdc: windows::Win32::Graphics::Gdi::HDC, client: &RECT) {
         if current == Some(cell.index) {
             let pen = unsafe { CreateSolidBrush(COLORREF(accent & 0x00FF_FFFF)) };
             for depth in 0..3 {
-                let mut frame = RECT {
+                let frame = RECT {
                     left: rect.left + depth,
                     top: rect.top + depth,
                     right: rect.right - depth,
@@ -1353,6 +1360,26 @@ fn paint_picker(hdc: windows::Win32::Graphics::Gdi::HDC, client: &RECT) {
         }
         let label = names.get(cell.index as usize).cloned().unwrap_or_default();
         draw_centered(hdc, &mut rect, &label, 15, 0x00FF_FFFF);
+    }
+
+    // ترويسة: الوضع + الهدف
+    let header_text = PICKER.with(|picker| {
+        let view = picker.borrow();
+        match view.hover.and_then(|index| view.names.get(index as usize)) {
+            Some(name) => format!("{}  \u{00B7}  {}", view.header_base, name),
+            None => view.header_base.clone(),
+        }
+    });
+    if !header_text.is_empty() {
+        if let Some(first) = cells.first() {
+            let mut area = RECT {
+                left: 12,
+                top: 8,
+                right: client.right - 12,
+                bottom: first.top - top - 6,
+            };
+            draw_centered(hdc, &mut area, &header_text, 13, 0x00B0_B0B0);
+        }
     }
 }
 
