@@ -10,8 +10,8 @@ use windows::Win32::Foundation::{
 };
 use windows::Win32::Graphics::Gdi::{
     BeginPaint, CreateFontW, CreateSolidBrush, DeleteObject, DrawTextW, EndPaint, FillRect,
-    InvalidateRect, SelectObject, SetBkMode, SetTextColor, UpdateWindow, DT_CENTER, DT_SINGLELINE,
-    DT_VCENTER, HGDIOBJ, PAINTSTRUCT, TRANSPARENT,
+    FrameRect, InvalidateRect, SelectObject, SetBkMode, SetTextColor, UpdateWindow, DT_CENTER,
+    DT_SINGLELINE, DT_VCENTER, HGDIOBJ, PAINTSTRUCT, TRANSPARENT,
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Threading::CreateMutexW;
@@ -140,6 +140,7 @@ struct PickerView {
     visible: bool,
     cells: Vec<wd_ui::CellRect>,
     hover: Option<u32>,
+    current: Option<u32>,
     names: Vec<String>,
     accent: u32,
     strip_left: i32,
@@ -152,6 +153,7 @@ impl PickerView {
             visible: false,
             cells: Vec::new(),
             hover: None,
+            current: None,
             names: Vec::new(),
             accent: 0x00EB_6F2F,
             strip_left: 0,
@@ -1162,11 +1164,12 @@ fn ctrl_and_alt_down() -> bool {
 
 fn show_picker(osd: HWND, _target: HWND, lang: Lang, overlay: &wd_core::config::OverlayConfig) {
     log_line("show_picker entered");
-    let count = STATE.with(|slot| {
-        slot.borrow()
-            .as_ref()
-            .and_then(|state| state.desktop.count().ok())
-            .unwrap_or(1)
+    let (count, current) = STATE.with(|slot| match slot.borrow().as_ref() {
+        Some(state) => (
+            state.desktop.count().unwrap_or(1),
+            state.desktop.current_index().ok(),
+        ),
+        None => (1, None),
     });
     let screen = wd_ui::overlay::Screen {
         x: 0,
@@ -1179,6 +1182,7 @@ fn show_picker(osd: HWND, _target: HWND, lang: Lang, overlay: &wd_core::config::
     scaled.cell_width = overlay.cell_width * percent / 100;
     scaled.cell_height = overlay.cell_height * percent / 100;
     scaled.top_offset_px = overlay.top_offset_px * percent / 100;
+    log_line(&format!("picker count={count} current={current:?}"));
     let layout = wd_ui::layout(count, lang == Lang::Ar, screen, &scaled);
     let text = strings(lang);
     let names: Vec<String> = (0..count)
@@ -1190,6 +1194,7 @@ fn show_picker(osd: HWND, _target: HWND, lang: Lang, overlay: &wd_core::config::
         view.visible = true;
         view.cells = layout.cells.clone();
         view.hover = None;
+        view.current = current;
         view.names = names;
         view.accent = accent_color();
         view.strip_left = layout.strip.left;
@@ -1292,11 +1297,12 @@ fn commit_picker(target: HWND, index: u32, follow: bool, start_rect: RECT) {
 }
 
 fn paint_picker(hdc: windows::Win32::Graphics::Gdi::HDC, client: &RECT) {
-    let (cells, hover, names, left, top, accent) = PICKER.with(|picker| {
+    let (cells, hover, current, names, left, top, accent) = PICKER.with(|picker| {
         let view = picker.borrow();
         (
             view.cells.clone(),
             view.hover,
+            view.current,
             view.names.clone(),
             view.strip_left,
             view.strip_top,
@@ -1327,6 +1333,23 @@ fn paint_picker(hdc: windows::Win32::Graphics::Gdi::HDC, client: &RECT) {
         unsafe {
             FillRect(hdc, &rect, brush);
             let _ = DeleteObject(HGDIOBJ(brush.0));
+        }
+        if current == Some(cell.index) {
+            let pen = unsafe { CreateSolidBrush(COLORREF(accent & 0x00FF_FFFF)) };
+            for depth in 0..3 {
+                let mut frame = RECT {
+                    left: rect.left + depth,
+                    top: rect.top + depth,
+                    right: rect.right - depth,
+                    bottom: rect.bottom - depth,
+                };
+                unsafe {
+                    let _ = FrameRect(hdc, &frame, pen);
+                }
+            }
+            unsafe {
+                let _ = DeleteObject(HGDIOBJ(pen.0));
+            }
         }
         let label = names.get(cell.index as usize).cloned().unwrap_or_default();
         draw_centered(hdc, &mut rect, &label, 15, 0x00FF_FFFF);
