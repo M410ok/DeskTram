@@ -352,8 +352,10 @@ pub fn run() -> Result<(), String> {
             if target == 0 {
                 continue;
             }
-            let (_, cursor_y) = cursor_position();
-            let at_edge = EDGE_NAV.load(Ordering::SeqCst) && cursor_y <= EDGE_HOVER_PX;
+            let (cursor_x, cursor_y) = cursor_position();
+            let at_edge = EDGE_NAV.load(Ordering::SeqCst)
+                && cursor_y <= EDGE_HOVER_PX
+                && !(cursor_x == 0 && cursor_y == 0);
             // أثناء UAC/الشاشة الآمنة نُصفّر العدّادات حتى لا تُفتح بعد إغلاقها.
             if held > 0 || edge_held > 0 {
                 if input_desktop_is_secure() {
