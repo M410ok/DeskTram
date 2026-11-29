@@ -345,6 +345,7 @@ pub fn run() -> Result<(), String> {
     std::thread::spawn(move || {
         let mut held: u32 = 0;
         let mut edge_held: u32 = 0;
+        let mut secure_seen = false;
         loop {
             std::thread::sleep(std::time::Duration::from_millis(40));
             let target = NAV_HWND.load(Ordering::SeqCst);
@@ -353,6 +354,20 @@ pub fn run() -> Result<(), String> {
             }
             let (_, cursor_y) = cursor_position();
             let at_edge = EDGE_NAV.load(Ordering::SeqCst) && cursor_y <= EDGE_HOVER_PX;
+            // أثناء UAC/الشاشة الآمنة نُصفّر العدّادات حتى لا تُفتح بعد إغلاقها.
+            if held > 0 || edge_held > 0 {
+                if input_desktop_is_secure() {
+                    held = 0;
+                    edge_held = 0;
+                    if !secure_seen {
+                        secure_seen = true;
+                        log_line("nav reset: secure desktop");
+                    }
+                    continue;
+                }
+            } else {
+                secure_seen = false;
+            }
             if NAV_SUPPRESS.load(Ordering::SeqCst) {
                 if !ctrl_alt_down() && !at_edge {
                     NAV_SUPPRESS.store(false, Ordering::SeqCst);
