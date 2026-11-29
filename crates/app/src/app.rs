@@ -310,6 +310,37 @@ pub fn run() -> Result<(), String> {
     }
 
     // خيط مراقبة: يفتح شريط التنقّل عند ثبات Ctrl+Alt أو عند تمرير الماوس على الحافة.
+    /// هل سطح المكتب النشط هو شاشة آمنة (UAC / تسجيل الدخول)؟
+    fn input_desktop_is_secure() -> bool {
+        use windows::Win32::Foundation::HANDLE;
+        use windows::Win32::System::StationsAndDesktops::{
+            CloseDesktop, GetUserObjectInformationW, OpenInputDesktop, DESKTOP_CONTROL_FLAGS,
+            DESKTOP_READOBJECTS, UOI_NAME,
+        };
+        unsafe {
+            let Ok(desk) = OpenInputDesktop(DESKTOP_CONTROL_FLAGS(0), false, DESKTOP_READOBJECTS)
+            else {
+                return false;
+            };
+            let mut needed = 0u32;
+            let _ = GetUserObjectInformationW(HANDLE(desk.0), UOI_NAME, None, 0, Some(&mut needed));
+            let mut buf = vec![0u16; (needed as usize / 2) + 2];
+            let ok = GetUserObjectInformationW(
+                HANDLE(desk.0),
+                UOI_NAME,
+                Some(buf.as_mut_ptr() as *mut _),
+                needed,
+                Some(&mut needed),
+            );
+            let _ = CloseDesktop(desk);
+            if ok.is_err() {
+                return false;
+            }
+            let len = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
+            let name = String::from_utf16_lossy(&buf[..len]);
+            !name.eq_ignore_ascii_case("Default")
+        }
+    }
     NAV_HWND.store(hwnd.0 as isize, Ordering::SeqCst);
     std::thread::spawn(move || {
         let mut held: u32 = 0;
@@ -356,6 +387,12 @@ pub fn run() -> Result<(), String> {
                 }
             }
             if open {
+                if input_desktop_is_secure() {
+                    log_line("nav blocked: secure desktop");
+                    held = 0;
+                    edge_held = 0;
+                    continue;
+                }
                 unsafe {
                     let _ = PostMessageW(HWND(target as *mut _), WM_NAV_SHOW, WPARAM(0), LPARAM(0));
                 }
