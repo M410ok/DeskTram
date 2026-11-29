@@ -125,6 +125,25 @@ docs/      architecture, overlay, builds, config, privacy
 - The binary is currently **unsigned**; verify the published SHA256 before running.
 - See [`docs/privacy.md`](docs/privacy.md).
 
+## Administrator windows (UIPI)
+
+DeskTram runs **without administrator rights** by design: least privilege, no UAC
+prompt, and a normal per-user autostart entry.
+
+Windows blocks lower-privilege processes from touching higher-privilege windows (UIPI),
+so **windows of apps running as administrator cannot be moved** while DeskTram runs
+normally. Switching desktops still works; only moving those windows is blocked.
+
+If you need to move elevated windows, open the tray menu:
+
+- **Restart as administrator** - relaunches DeskTram elevated (one UAC prompt).
+- **Start elevated at logon** - registers a scheduled task that starts DeskTram
+  elevated at sign-in without a prompt; disable it from the same menu.
+
+Trade-off: while elevated, DeskTram can move every window, but starting it manually
+requires a UAC prompt unless the scheduled task is enabled. Running elevated is
+optional and never required for normal use.
+
 ## Troubleshooting
 
 - Run `diagnose.cmd`, then send `%LOCALAPPDATA%\DeskTram\diagnose.txt` and `log.txt`.

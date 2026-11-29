@@ -5,8 +5,8 @@ use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicU64, Ordering};
 
 use windows::core::{w, PCWSTR};
 use windows::Win32::Foundation::{
-    GetLastError, SetLastError, COLORREF, ERROR_ALREADY_EXISTS, HINSTANCE, HWND, LPARAM, LRESULT,
-    POINT, RECT, WIN32_ERROR, WPARAM,
+    CloseHandle, GetLastError, SetLastError, COLORREF, ERROR_ALREADY_EXISTS, HINSTANCE, HWND,
+    LPARAM, LRESULT, POINT, RECT, WIN32_ERROR, WPARAM,
 };
 use windows::Win32::Graphics::Gdi::{
     BeginPaint, CreateFontW, CreateSolidBrush, DeleteObject, DrawTextW, EndPaint, FillRect,
@@ -20,7 +20,8 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
     MOD_SHIFT, MOD_WIN, VK_LEFT, VK_LWIN, VK_RIGHT, VK_RWIN, VK_SHIFT,
 };
 use windows::Win32::UI::Shell::{
-    Shell_NotifyIconW, NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NOTIFYICONDATAW,
+    IsUserAnAdmin, ShellExecuteW, Shell_NotifyIconW, NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD,
+    NIM_DELETE, NOTIFYICONDATAW,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CallNextHookEx, CheckMenuItem, CreatePopupMenu, CreateWindowExW, DefWindowProcW,
@@ -29,11 +30,12 @@ use windows::Win32::UI::WindowsAndMessaging::{
     MessageBoxW, PostMessageW, PostQuitMessage, RegisterClassW, RegisterWindowMessageW,
     SetForegroundWindow, SetTimer, SetWindowPos, SetWindowsHookExW, ShowWindow, TrackPopupMenu,
     TranslateMessage, UnhookWindowsHookEx, CS_HREDRAW, CS_VREDRAW, CW_USEDEFAULT, HHOOK, HICON,
-    HWND_TOP, HWND_TOPMOST, MB_ICONINFORMATION, MB_OK, MF_CHECKED, MF_STRING, MSG, SM_CXSCREEN,
-    SM_CYSCREEN, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW, SW_HIDE,
-    SW_SHOWNOACTIVATE, TPM_NONOTIFY, TPM_RETURNCMD, WH_KEYBOARD_LL, WM_APP, WM_CLOSE, WM_DESTROY,
-    WM_HOTKEY, WM_LBUTTONDBLCLK, WM_LBUTTONUP, WM_PAINT, WM_RBUTTONUP, WM_SETTINGCHANGE, WM_TIMER,
-    WNDCLASSW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
+    HWND_TOP, HWND_TOPMOST, MB_ICONINFORMATION, MB_OK, MF_CHECKED, MF_GRAYED, MF_STRING, MSG,
+    SM_CXSCREEN, SM_CYSCREEN, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW,
+    SW_HIDE, SW_SHOWNOACTIVATE, SW_SHOWNORMAL, TPM_NONOTIFY, TPM_RETURNCMD, WH_KEYBOARD_LL, WM_APP,
+    WM_CLOSE, WM_DESTROY, WM_HOTKEY, WM_LBUTTONDBLCLK, WM_LBUTTONUP, WM_PAINT, WM_RBUTTONUP,
+    WM_SETTINGCHANGE, WM_TIMER, WNDCLASSW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
+    WS_POPUP,
 };
 
 use windows::Win32::UI::Accessibility::{SetWinEventHook, UnhookWinEvent, HWINEVENTHOOK};
@@ -80,6 +82,8 @@ const CMD_LOGS: usize = 103;
 const CMD_ABOUT: usize = 101;
 const CMD_EXIT: usize = 102;
 const CMD_HOTKEY: usize = 105;
+const CMD_ELEVATE: usize = 106;
+const CMD_TASK: usize = 107;
 const HK_WIN_SHIFT: usize = 200;
 const HK_CTRL_ALT: usize = 201;
 const HK_CTRL_SHIFT: usize = 202;
@@ -174,10 +178,26 @@ pub fn run() -> Result<(), String> {
     } else {
         w!("Local\\DeskTram.SingleInstance")
     };
-    let mutex = unsafe { CreateMutexW(None, true, mutex_name) }.map_err(|err| err.to_string())?;
+    let elevate_mode = std::env::args().any(|arg| arg == "--elevate");
+    let mut mutex =
+        unsafe { CreateMutexW(None, true, mutex_name) }.map_err(|err| err.to_string())?;
+    let mut exists = unsafe { GetLastError() } == ERROR_ALREADY_EXISTS;
+    if exists && elevate_mode {
+        // انتظر خروج النسخة العادية بعد طلب الرفع.
+        for _ in 0..40 {
+            if !exists {
+                break;
+            }
+            let _ = unsafe { CloseHandle(mutex) };
+            std::thread::sleep(std::time::Duration::from_millis(200));
+            unsafe { SetLastError(WIN32_ERROR(0)) };
+            mutex =
+                unsafe { CreateMutexW(None, true, mutex_name) }.map_err(|err| err.to_string())?;
+            exists = unsafe { GetLastError() } == ERROR_ALREADY_EXISTS;
+        }
+    }
     let _ = mutex;
-
-    if unsafe { GetLastError() } == ERROR_ALREADY_EXISTS {
+    if exists {
         return Ok(());
     }
 
@@ -837,6 +857,29 @@ fn show_menu(hwnd: HWND) {
         }
         let _ = AppendMenuW(menu, MF_STRING, CMD_LOGS, PCWSTR(logs_text.as_ptr()));
         let _ = AppendMenuW(menu, MF_STRING, CMD_HOTKEY, PCWSTR(hotkey_text.as_ptr()));
+        if is_admin() {
+            let admin_text = wide(text.menu_admin);
+            let _ = AppendMenuW(
+                menu,
+                MF_STRING | MF_GRAYED,
+                CMD_ELEVATE,
+                PCWSTR(admin_text.as_ptr()),
+            );
+        } else {
+            let elevate_text = wide(text.menu_elevate);
+            let _ = AppendMenuW(menu, MF_STRING, CMD_ELEVATE, PCWSTR(elevate_text.as_ptr()));
+        }
+        let task_on = elevated_task_enabled();
+        let task_label = if task_on {
+            text.menu_task_off
+        } else {
+            text.menu_task
+        };
+        let task_text = wide(task_label);
+        let _ = AppendMenuW(menu, MF_STRING, CMD_TASK, PCWSTR(task_text.as_ptr()));
+        if task_on {
+            let _ = CheckMenuItem(menu, CMD_TASK as u32, MF_CHECKED.0);
+        }
         let _ = AppendMenuW(menu, MF_STRING, CMD_ABOUT, PCWSTR(about_text.as_ptr()));
         let _ = AppendMenuW(menu, MF_STRING, CMD_EXIT, PCWSTR(exit_text.as_ptr()));
 
@@ -858,6 +901,24 @@ fn show_menu(hwnd: HWND) {
             CMD_STARTUP => toggle_startup(hwnd),
             CMD_LOGS => open_log_folder(),
             CMD_HOTKEY => show_hotkey_menu(hwnd),
+            CMD_ELEVATE => {
+                if !is_admin() {
+                    relaunch_elevated();
+                }
+            }
+            CMD_TASK => {
+                if elevated_task_enabled() {
+                    if let Err(err) = set_elevated_task(false) {
+                        log_line(&format!("task delete failed: {err}"));
+                    }
+                } else if is_admin() {
+                    if let Err(err) = set_elevated_task(true) {
+                        log_line(&format!("task create failed: {err}"));
+                    }
+                } else {
+                    relaunch_elevated();
+                }
+            }
             CMD_ABOUT => show_about(hwnd),
             CMD_EXIT => {
                 let _ = DestroyWindow(hwnd);
@@ -921,6 +982,71 @@ pub fn is_running() -> bool {
 }
 
 /// يطلب من النسخة العاملة الخروج.
+/// هل تعمل الأداة بصلاحيات مسؤول؟
+fn is_admin() -> bool {
+    unsafe { IsUserAnAdmin().as_bool() }
+}
+
+/// إعادة تشغيل الأداة بصلاحيات مسؤول ثم إغلاق النسخة الحالية.
+fn relaunch_elevated() {
+    let Ok(exe) = std::env::current_exe() else {
+        return;
+    };
+    let file = wide(&exe.to_string_lossy());
+    let result = unsafe {
+        ShellExecuteW(
+            None,
+            w!("runas"),
+            PCWSTR(file.as_ptr()),
+            w!("--elevate"),
+            PCWSTR::null(),
+            SW_SHOWNORMAL,
+        )
+    };
+    if result.0 as usize > 32 {
+        log_line("relaunch elevated requested");
+        let _ = request_quit();
+    } else {
+        log_line(&format!("relaunch elevated failed {}", result.0 as usize));
+    }
+}
+
+const TASK_NAME: &str = "DeskTram";
+
+/// هل يوجد تشغيل تلقائي بصلاحيات مسؤول (مهمة مجدولة)؟
+fn elevated_task_enabled() -> bool {
+    std::process::Command::new("schtasks")
+        .args(["/query", "/tn", TASK_NAME])
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status()
+        .map(|status| status.success())
+        .unwrap_or(false)
+}
+
+/// إنشاء/حذف مهمة التشغيل التلقائي بصلاحيات مسؤول.
+fn set_elevated_task(enabled: bool) -> Result<(), String> {
+    let mut command = std::process::Command::new("schtasks");
+    if enabled {
+        let exe = std::env::current_exe().map_err(|err| err.to_string())?;
+        let run = format!("\"{}\" --run", exe.display());
+        command.args([
+            "/create", "/tn", TASK_NAME, "/tr", &run, "/sc", "onlogon", "/rl", "highest", "/f",
+        ]);
+    } else {
+        command.args(["/delete", "/tn", TASK_NAME, "/f"]);
+    }
+    let status = command
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status()
+        .map_err(|err| err.to_string())?;
+    if status.success() {
+        Ok(())
+    } else {
+        Err(format!("schtasks exit {}", status.code().unwrap_or(-1)))
+    }
+}
 pub fn request_quit() -> bool {
     match unsafe { FindWindowW(w!("DeskTram.Osd"), PCWSTR::null()) } {
         Ok(hwnd) => unsafe { PostMessageW(hwnd, WM_CLOSE, WPARAM(0), LPARAM(0)).is_ok() },

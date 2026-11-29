@@ -35,7 +35,7 @@ impl Command {
         };
 
         let command = match first.as_str() {
-            "--run" => Self::Run,
+            "--run" | "--elevate" => Self::Run,
             "--install" => Self::Install,
             "--uninstall" => Self::Uninstall,
             "--diagnose" => Self::Diagnose,
