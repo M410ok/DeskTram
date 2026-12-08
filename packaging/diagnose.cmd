@@ -1,3 +1,3 @@
 @echo off
-"%~dp0..\DeskTram.exe" --diagnose
+"%~dp0DeskTram.exe" --diagnose
 start "" notepad "%LOCALAPPDATA%\DeskTram\diagnose.txt"

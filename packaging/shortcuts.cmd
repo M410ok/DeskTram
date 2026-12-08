@@ -1,2 +1,2 @@
 @echo off
-"%~dp0..\DeskTram.exe" --about
+"%~dp0DeskTram.exe" --about

@@ -1,7 +1,7 @@
 //! تطبيق الخلفية: نافذة لافتة + تراي + اختصار + بدء التشغيل.
 
 use std::cell::RefCell;
-use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicU32, AtomicU64, Ordering};
 
 use windows::core::{w, PCWSTR};
 use windows::Win32::Foundation::{
@@ -105,6 +105,9 @@ const OSD_HEIGHT: i32 = 124;
 const PREVIEW: bool = option_env!("DESKTRAM_PREVIEW").is_some();
 
 static HOOK_HWND: AtomicIsize = AtomicIsize::new(0);
+/// مفاتيح الاختصار (قابلة للتهيئة من config.hotkey.next/prev).
+static NEXT_VK: AtomicU32 = AtomicU32::new(0x25);
+static PREV_VK: AtomicU32 = AtomicU32::new(0x27);
 /// معدّلات اختصار النقل الحالية (MOD_*).
 static HOTKEY_MODS: AtomicIsize = AtomicIsize::new((MOD_WIN.0 | MOD_SHIFT.0) as isize);
 /// سحب نافذة جارٍ الآن.
@@ -307,6 +310,12 @@ pub fn run() -> Result<(), String> {
 
     EDGE_NAV.store(config.overlay.edge_nav, Ordering::SeqCst);
     let hotkey_mods = combo_mods(&config.hotkey.next);
+    if let Ok(spec) = wd_hooks::HotkeySpec::parse(&config.hotkey.next) {
+        NEXT_VK.store(spec.vk, Ordering::SeqCst);
+    }
+    if let Ok(spec) = wd_hooks::HotkeySpec::parse(&config.hotkey.prev) {
+        PREV_VK.store(spec.vk, Ordering::SeqCst);
+    }
     HOTKEY_MODS.store(hotkey_mods as isize, Ordering::SeqCst);
 
     STATE.with(|slot| {
@@ -589,12 +598,14 @@ unsafe extern "system" fn keyboard_hook(code: i32, wparam: WPARAM, lparam: LPARA
     if code >= 0 {
         let message = wparam.0 as u32;
         let vk = *(lparam.0 as *const u32);
-        let is_arrow = vk == VK_LEFT.0 as u32 || vk == VK_RIGHT.0 as u32;
+        let next_vk = NEXT_VK.load(Ordering::SeqCst);
+        let prev_vk = PREV_VK.load(Ordering::SeqCst);
+        let is_arrow = vk == next_vk || vk == prev_vk;
         if (message == 0x0100 || message == 0x0104)
             && is_arrow
             && mods_down(HOTKEY_MODS.load(Ordering::SeqCst) as u32)
         {
-            let id = if vk == VK_LEFT.0 as u32 {
+            let id = if vk == next_vk {
                 HOTKEY_LEFT_ID
             } else {
                 HOTKEY_RIGHT_ID
@@ -1984,9 +1995,35 @@ fn ensure_hook(state: &mut AppState) {
 }
 
 fn apply_hotkey(osd: HWND, mods: u32) {
+    let enabled = STATE.with(|slot| {
+        slot.borrow()
+            .as_ref()
+            .map(|state| state.config.hotkey.enabled)
+            .unwrap_or(true)
+    });
     unsafe {
         let _ = UnregisterHotKey(osd, HOTKEY_LEFT_ID);
         let _ = UnregisterHotKey(osd, HOTKEY_RIGHT_ID);
+    }
+    if !enabled {
+        HOTKEY_MODS.store(mods as isize, Ordering::SeqCst);
+        STATE.with(|slot| {
+            let mut guard = slot.borrow_mut();
+            if let Some(state) = guard.as_mut() {
+                if let Some(hook) = state.hook.take() {
+                    unsafe {
+                        let _ = UnhookWindowsHookEx(hook);
+                    }
+                }
+                state.hotkey_mods = mods;
+                let name = combo_name(mods);
+                state.config.hotkey.next = format!("{name}+Left");
+                state.config.hotkey.prev = format!("{name}+Right");
+                let _ = state.config.save();
+            }
+        });
+        log_line("hotkey disabled; change ignored");
+        return;
     }
     HOTKEY_MODS.store(mods as isize, Ordering::SeqCst);
 
@@ -2008,6 +2045,8 @@ fn apply_hotkey(osd: HWND, mods: u32) {
         )
     }
     .is_ok();
+    NEXT_VK.store(VK_LEFT.0 as u32, Ordering::SeqCst);
+    PREV_VK.store(VK_RIGHT.0 as u32, Ordering::SeqCst);
     let registered = left && right;
     if !registered {
         unsafe {

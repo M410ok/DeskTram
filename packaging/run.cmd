@@ -1,2 +1,2 @@
 @echo off
-start "" "%~dp0..\DeskTram.exe" --run
+start "" "%~dp0DeskTram.exe" --run
