@@ -8,6 +8,7 @@ mod cli;
 mod hotkey;
 mod log;
 mod monitor;
+mod osd;
 mod startup;
 mod theme;
 mod util;

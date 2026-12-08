@@ -5,14 +5,10 @@ use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicU64, Ordering};
 
 use windows::core::{w, PCWSTR};
 use windows::Win32::Foundation::{
-    CloseHandle, GetLastError, SetLastError, COLORREF, ERROR_ALREADY_EXISTS, HINSTANCE, HWND,
-    LPARAM, LRESULT, POINT, RECT, WIN32_ERROR, WPARAM,
+    CloseHandle, GetLastError, SetLastError, ERROR_ALREADY_EXISTS, HINSTANCE, HWND, LPARAM,
+    LRESULT, POINT, RECT, WIN32_ERROR, WPARAM,
 };
-use windows::Win32::Graphics::Gdi::{
-    BeginPaint, CreateFontW, CreateSolidBrush, DeleteObject, DrawTextW, EndPaint, FillRect,
-    FrameRect, InvalidateRect, SelectObject, SetBkMode, SetTextColor, UpdateWindow, DT_CALCRECT,
-    DT_CENTER, DT_END_ELLIPSIS, DT_SINGLELINE, DT_VCENTER, HGDIOBJ, PAINTSTRUCT, TRANSPARENT,
-};
+use windows::Win32::Graphics::Gdi::{InvalidateRect, UpdateWindow};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Threading::CreateMutexW;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
@@ -25,13 +21,13 @@ use windows::Win32::UI::Shell::{
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CheckMenuItem, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu,
-    DestroyWindow, DispatchMessageW, FindWindowW, GetClientRect, GetCursorPos, GetMessageW,
-    GetWindowRect, IsWindowVisible, IsZoomed, KillTimer, MessageBoxW, PostMessageW,
-    PostQuitMessage, RegisterClassW, RegisterWindowMessageW, SendMessageTimeoutW,
-    SetForegroundWindow, SetTimer, SetWindowPos, SetWindowsHookExW, ShowWindow, TrackPopupMenu,
-    TranslateMessage, UnhookWindowsHookEx, CS_HREDRAW, CS_VREDRAW, CW_USEDEFAULT, HHOOK, HTCAPTION,
-    HWND_TOP, HWND_TOPMOST, IDYES, MB_ICONINFORMATION, MB_ICONWARNING, MB_OK, MB_RTLREADING,
-    MB_YESNO, MF_CHECKED, MF_GRAYED, MF_STRING, MSG, SMTO_ABORTIFHUNG, SWP_NOACTIVATE, SWP_NOMOVE,
+    DestroyWindow, DispatchMessageW, FindWindowW, GetCursorPos, GetMessageW, GetWindowRect,
+    IsWindowVisible, IsZoomed, KillTimer, MessageBoxW, PostMessageW, PostQuitMessage,
+    RegisterClassW, RegisterWindowMessageW, SendMessageTimeoutW, SetForegroundWindow, SetTimer,
+    SetWindowPos, SetWindowsHookExW, ShowWindow, TrackPopupMenu, TranslateMessage,
+    UnhookWindowsHookEx, CS_HREDRAW, CS_VREDRAW, CW_USEDEFAULT, HHOOK, HTCAPTION, HWND_TOP,
+    HWND_TOPMOST, IDYES, MB_ICONINFORMATION, MB_ICONWARNING, MB_OK, MB_RTLREADING, MB_YESNO,
+    MF_CHECKED, MF_GRAYED, MF_STRING, MSG, SMTO_ABORTIFHUNG, SWP_NOACTIVATE, SWP_NOMOVE,
     SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW, SW_HIDE, SW_SHOWNOACTIVATE, SW_SHOWNORMAL,
     TPM_NONOTIFY, TPM_RETURNCMD, WH_KEYBOARD_LL, WM_APP, WM_CLOSE, WM_DESTROY, WM_HOTKEY,
     WM_LBUTTONDBLCLK, WM_LBUTTONUP, WM_NCHITTEST, WM_PAINT, WM_RBUTTONUP, WM_SETTINGCHANGE,
@@ -49,6 +45,7 @@ use crate::hotkey::{
     HOTKEY_RIGHT_ID, NEXT_VK, PREV_VK,
 };
 use crate::log::{log_line, open_log_folder, set_enabled};
+use crate::osd::paint;
 pub use crate::startup::set_startup;
 use crate::startup::{
     disable_startup, enable_startup, is_startup_enabled, migrate_startup, refresh_startup_path,
@@ -84,7 +81,7 @@ const EDGE_NAV_DWELL_MS: u32 = 650;
 
 thread_local! {
     /// نسبة DPI للشاشة الحالية (100 = 96dpi).
-    static SCALE: std::cell::Cell<i32> = const { std::cell::Cell::new(100) };
+    pub(crate) static SCALE: std::cell::Cell<i32> = const { std::cell::Cell::new(100) };
 }
 
 const CMD_STARTUP: usize = 100;
@@ -143,24 +140,24 @@ struct DragState {
 thread_local! {
     static STATE: RefCell<Option<AppState>> = const { RefCell::new(None) };
     /// نص اللافتة منفصل عن الحالة حتى لا يتعارض الرسم مع أي استعارة قائمة.
-    static OSD_TEXT: RefCell<(String, String)> = const { RefCell::new((String::new(), String::new())) };
+    pub(crate) static OSD_TEXT: RefCell<(String, String)> = const { RefCell::new((String::new(), String::new())) };
     /// Ø¨ÙŠØ§Ù†Ø§Øª Ø§Ù„Ø´Ø±ÙŠØ· Ø§Ù„Ù…Ø±Ø³ÙˆÙ…ØŒ Ù…Ù†ÙØµÙ„Ø© Ø¹Ù† Ø§Ù„Ø­Ø§Ù„Ø© Ù…Ø«Ù„ Ù†Øµ Ø§Ù„Ù„Ø§ÙØªØ©.
-    static PICKER: RefCell<PickerView> = const { RefCell::new(PickerView::new()) };
+    pub(crate) static PICKER: RefCell<PickerView> = const { RefCell::new(PickerView::new()) };
 }
 
 #[derive(Clone, Default)]
-struct PickerView {
-    visible: bool,
-    cells: Vec<wd_ui::CellRect>,
-    hover: Option<u32>,
-    current: Option<u32>,
-    mon_x: i32,
-    mon_y: i32,
-    header_base: String,
-    names: Vec<String>,
-    accent: u32,
-    strip_left: i32,
-    strip_top: i32,
+pub(crate) struct PickerView {
+    pub(crate) visible: bool,
+    pub(crate) cells: Vec<wd_ui::CellRect>,
+    pub(crate) hover: Option<u32>,
+    pub(crate) current: Option<u32>,
+    pub(crate) mon_x: i32,
+    pub(crate) mon_y: i32,
+    pub(crate) header_base: String,
+    pub(crate) names: Vec<String>,
+    pub(crate) accent: u32,
+    pub(crate) strip_left: i32,
+    pub(crate) strip_top: i32,
 }
 
 impl PickerView {
@@ -707,138 +704,6 @@ unsafe extern "system" fn wndproc(
             }
             DefWindowProcW(hwnd, message, wparam, lparam)
         }
-    }
-}
-
-fn paint(hwnd: HWND) {
-    let mut paint_struct = PAINTSTRUCT::default();
-    let hdc = unsafe { BeginPaint(hwnd, &mut paint_struct) };
-
-    let mut client = RECT::default();
-    unsafe {
-        let _ = GetClientRect(hwnd, &mut client);
-    }
-
-    let brush = unsafe { CreateSolidBrush(COLORREF(0x001E_1E1E)) };
-    unsafe {
-        FillRect(hdc, &client, brush);
-        let _ = DeleteObject(HGDIOBJ(brush.0));
-    }
-
-    let picker_visible = PICKER.with(|picker| picker.borrow().visible);
-    if picker_visible {
-        paint_picker(hdc, &client);
-        unsafe {
-            let _ = EndPaint(hwnd, &paint_struct);
-        }
-        return;
-    }
-
-    let (title, subtitle) = OSD_TEXT.with(|text| text.borrow().clone());
-
-    let percent = SCALE.with(|scale| scale.get());
-    let margin = 12 * percent / 100;
-    let mut title_rect = RECT {
-        left: margin,
-        top: 18 * percent / 100,
-        right: client.right - margin,
-        bottom: 78 * percent / 100,
-    };
-    draw_centered(
-        hdc,
-        &mut title_rect,
-        &title,
-        26 * percent / 100,
-        0x00FF_FFFF,
-    );
-    let mut subtitle_rect = RECT {
-        left: margin,
-        top: 78 * percent / 100,
-        right: client.right - margin,
-        bottom: 110 * percent / 100,
-    };
-    draw_centered(
-        hdc,
-        &mut subtitle_rect,
-        &subtitle,
-        13 * percent / 100,
-        0x00B0_B0B0,
-    );
-
-    unsafe {
-        let _ = EndPaint(hwnd, &paint_struct);
-    }
-}
-
-fn draw_centered(
-    hdc: windows::Win32::Graphics::Gdi::HDC,
-    rect: &mut RECT,
-    text: &str,
-    size: i32,
-    color: u32,
-) {
-    if text.is_empty() {
-        return;
-    }
-    let available = rect.right - rect.left;
-    // صغّر الخط حتى يتسع النص، ثم اقتطع بنقاط بدل القطع الأعمى.
-    let mut chosen = size;
-    let mut fits = false;
-    for candidate in [size, size * 4 / 5, size * 3 / 5, (size / 3).max(14)] {
-        if candidate <= 0 {
-            continue;
-        }
-        let font = unsafe {
-            CreateFontW(
-                candidate,
-                0,
-                0,
-                0,
-                400,
-                0,
-                0,
-                0,
-                1,
-                0,
-                0,
-                5,
-                0,
-                w!("Segoe UI"),
-            )
-        };
-        let old = unsafe { SelectObject(hdc, HGDIOBJ(font.0)) };
-        let mut probe = RECT {
-            left: 0,
-            top: 0,
-            right: 0,
-            bottom: 0,
-        };
-        let mut buffer: Vec<u16> = text.encode_utf16().collect();
-        unsafe {
-            DrawTextW(hdc, &mut buffer, &mut probe, DT_CALCRECT | DT_SINGLELINE);
-            SelectObject(hdc, old);
-            let _ = DeleteObject(HGDIOBJ(font.0));
-        }
-        if probe.right - probe.left <= available {
-            chosen = candidate;
-            fits = true;
-            break;
-        }
-    }
-
-    let font = unsafe { CreateFontW(chosen, 0, 0, 0, 400, 0, 0, 0, 1, 0, 0, 5, 0, w!("Segoe UI")) };
-    let old = unsafe { SelectObject(hdc, HGDIOBJ(font.0)) };
-    unsafe {
-        SetBkMode(hdc, TRANSPARENT);
-        SetTextColor(hdc, COLORREF(color));
-        let mut wide_text: Vec<u16> = text.encode_utf16().collect();
-        let mut format = DT_CENTER | DT_VCENTER | DT_SINGLELINE;
-        if !fits {
-            format |= DT_END_ELLIPSIS;
-        }
-        DrawTextW(hdc, &mut wide_text, rect, format);
-        SelectObject(hdc, old);
-        let _ = DeleteObject(HGDIOBJ(font.0));
     }
 }
 
@@ -1603,94 +1468,6 @@ fn commit_picker(target: HWND, index: u32, follow: bool, start_rect: RECT) {
     });
 }
 
-fn paint_picker(hdc: windows::Win32::Graphics::Gdi::HDC, client: &RECT) {
-    let percent = SCALE.with(|scale| scale.get());
-    let (cells, hover, current, names, left, top, accent) = PICKER.with(|picker| {
-        let view = picker.borrow();
-        (
-            view.cells.clone(),
-            view.hover,
-            view.current,
-            view.names.clone(),
-            view.strip_left,
-            view.strip_top,
-            view.accent,
-        )
-    });
-
-    let panel = unsafe { CreateSolidBrush(COLORREF(0x001E_1E1E)) };
-    unsafe {
-        FillRect(hdc, client, panel);
-        let _ = DeleteObject(HGDIOBJ(panel.0));
-    }
-
-    for cell in &cells {
-        let mut rect = RECT {
-            left: cell.left - left,
-            top: cell.top - top,
-            right: cell.right - left,
-            bottom: cell.bottom - top,
-        };
-        let hovered = hover == Some(cell.index);
-        let color = if hovered {
-            accent & 0x00FF_FFFF
-        } else {
-            0x002B_2B2B
-        };
-        let brush = unsafe { CreateSolidBrush(COLORREF(color)) };
-        unsafe {
-            FillRect(hdc, &rect, brush);
-            let _ = DeleteObject(HGDIOBJ(brush.0));
-        }
-        if current == Some(cell.index) {
-            let pen = unsafe { CreateSolidBrush(COLORREF(accent & 0x00FF_FFFF)) };
-            for depth in 0..3 {
-                let frame = RECT {
-                    left: rect.left + depth,
-                    top: rect.top + depth,
-                    right: rect.right - depth,
-                    bottom: rect.bottom - depth,
-                };
-                unsafe {
-                    let _ = FrameRect(hdc, &frame, pen);
-                }
-            }
-            unsafe {
-                let _ = DeleteObject(HGDIOBJ(pen.0));
-            }
-        }
-        let label = names.get(cell.index as usize).cloned().unwrap_or_default();
-        draw_centered(hdc, &mut rect, &label, 15 * percent / 100, 0x00FF_FFFF);
-    }
-
-    // ترويسة: الوضع + الهدف
-    let header_text = PICKER.with(|picker| {
-        let view = picker.borrow();
-        match view.hover.and_then(|index| view.names.get(index as usize)) {
-            Some(name) => format!("{}  \u{00B7}  {}", view.header_base, name),
-            None => view.header_base.clone(),
-        }
-    });
-    if !header_text.is_empty() {
-        if let Some(first) = cells.first() {
-            let mut area = RECT {
-                left: 12,
-                top: 8,
-                right: client.right - 12,
-                bottom: first.top - top - 6,
-            };
-            draw_centered(
-                hdc,
-                &mut area,
-                &header_text,
-                13 * percent / 100,
-                0x00B0_B0B0,
-            );
-        }
-    }
-}
-
-/// Ù„ÙˆÙ† Ø§Ù„ØªÙ…ÙŠÙŠØ² Ù…Ù† Ø¥Ø¹Ø¯Ø§Ø¯Ø§Øª ÙˆÙŠÙ†Ø¯ÙˆØ² (DWM)ØŒ Ù…Ø¹ Ø¨Ø¯ÙŠÙ„ Ø£Ø²Ø±Ù‚.
 fn accent_color() -> u32 {
     use windows::Win32::System::Registry::{RegGetValueW, HKEY_CURRENT_USER, RRF_RT_REG_DWORD};
     let mut value: u32 = 0;
