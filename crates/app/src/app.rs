@@ -1051,6 +1051,8 @@ fn relocate_to_program_files() -> Result<(), String> {
     let exe = std::env::current_exe().map_err(|err| err.to_string())?;
     let target = target_dir.join("DeskTram.exe");
     if exe == target {
+        // التطبيق في مكانه الآمن: أنشئ المهمة مباشرة.
+        set_elevated_task(true)?;
         return Ok(());
     }
     std::fs::create_dir_all(&target_dir).map_err(|err| format!("create dir: {err}"))?;
