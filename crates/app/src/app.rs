@@ -45,6 +45,7 @@ use crate::hotkey::{
     HOTKEY_RIGHT_ID, NEXT_VK, PREV_VK,
 };
 use crate::log::{log_line, open_log_folder, set_enabled};
+use crate::nav::{end_nav, nav_tick, start_nav};
 use crate::osd::paint;
 use crate::picker::{show_picker, PICKER};
 pub use crate::startup::set_startup;
@@ -52,13 +53,13 @@ use crate::startup::{
     disable_startup, enable_startup, is_startup_enabled, migrate_startup, refresh_startup_path,
 };
 use crate::theme::{refresh_theme_icons, system_uses_light_theme, themed_icon};
-use crate::util::{copy_wide, ctrl_alt_down, cursor_position, left_button_down, now_ms, wide};
+use crate::util::{copy_wide, ctrl_alt_down, cursor_position, left_button_down, wide};
 use wd_core::locales::{strings, Lang, Strings};
 use wd_core::{Config, VirtualDesktops};
 
 const WM_TRAY: u32 = WM_APP + 1;
 pub(crate) const TIMER_OSD: usize = 1;
-const TIMER_TRACK: usize = 2;
+pub(crate) const TIMER_TRACK: usize = 2;
 const TIMER_TRAY: usize = 3;
 
 const WM_DRAG_START: u32 = WM_APP + 6;
@@ -70,11 +71,11 @@ const WM_ABOUT: u32 = WM_APP + 12;
 const EVENT_MOVESIZESTART: u32 = 0x000A;
 const EVENT_MOVESIZEEND: u32 = 0x000B;
 const EDGE_BAND_PX: i32 = 24;
-const TRACK_MS: u32 = 16;
+pub(crate) const TRACK_MS: u32 = 16;
 /// ثبات Ctrl+Alt قبل فتح شريط التنقّل.
 const NAV_DWELL_MS: u32 = 350;
 /// إغلاق تلقائي لشريط التنقّل بعد هذا الوقت.
-const NAV_TIMEOUT_MS: u64 = 8000;
+pub(crate) const NAV_TIMEOUT_MS: u64 = 8000;
 /// منطقة الحافة (بكسل) التي تفتح الشريط دون سحب.
 const EDGE_HOVER_PX: i32 = 3;
 /// مدة الثبات على الحافة قبل الفتح.
@@ -107,14 +108,14 @@ const PREVIEW: bool = option_env!("DESKTRAM_PREVIEW").is_some();
 /// سحب نافذة جارٍ الآن.
 pub(crate) static DRAG_ACTIVE: AtomicBool = AtomicBool::new(false);
 /// شريط التنقّل (بدون سحب) مفتوح.
-static NAV_ACTIVE: AtomicBool = AtomicBool::new(false);
-static NAV_HWND: AtomicIsize = AtomicIsize::new(0);
+pub(crate) static NAV_ACTIVE: AtomicBool = AtomicBool::new(false);
+pub(crate) static NAV_HWND: AtomicIsize = AtomicIsize::new(0);
 /// رسالة "TaskbarCreated" (تُرسل بعد إعادة تشغيل Explorer).
 static TASKBAR_CREATED: AtomicU64 = AtomicU64::new(0);
-static NAV_BUTTON_PREV: AtomicBool = AtomicBool::new(false);
-static NAV_STARTED_MS: AtomicU64 = AtomicU64::new(0);
+pub(crate) static NAV_BUTTON_PREV: AtomicBool = AtomicBool::new(false);
+pub(crate) static NAV_STARTED_MS: AtomicU64 = AtomicU64::new(0);
 /// امنع إعادة الفتح حتى يُرفع Ctrl+Alt بعد إجراء.
-static NAV_SUPPRESS: AtomicBool = AtomicBool::new(false);
+pub(crate) static NAV_SUPPRESS: AtomicBool = AtomicBool::new(false);
 /// هل فتح الشريط بتمرير الماوس على الحافة مفعّل؟
 static EDGE_NAV: AtomicBool = AtomicBool::new(true);
 
@@ -1306,7 +1307,7 @@ pub(crate) fn hide_picker() {
     });
 }
 
-fn picker_hit(x: i32, y: i32) -> Option<u32> {
+pub(crate) fn picker_hit(x: i32, y: i32) -> Option<u32> {
     PICKER.with(|picker| {
         picker
             .borrow()
@@ -1352,106 +1353,6 @@ fn commit_picker(target: HWND, index: u32, follow: bool, start_rect: RECT) {
         }
     });
 }
-
-fn start_nav(osd: HWND) {
-    if PICKER.with(|picker| picker.borrow().visible) {
-        return;
-    }
-    let (lang, overlay) = STATE.with(|slot| {
-        let guard = slot.borrow();
-        match guard.as_ref() {
-            Some(state) => (state.lang, state.config.overlay.clone()),
-            None => (Lang::Ar, wd_core::config::OverlayConfig::default()),
-        }
-    });
-    NAV_ACTIVE.store(true, Ordering::SeqCst);
-    NAV_BUTTON_PREV.store(false, Ordering::SeqCst);
-    NAV_STARTED_MS.store(now_ms(), Ordering::SeqCst);
-    log_line("nav picker opened");
-    show_picker(osd, osd, lang, &overlay);
-    unsafe {
-        let _ = SetTimer(osd, TIMER_TRACK, TRACK_MS, None);
-    }
-}
-
-fn end_nav() {
-    NAV_ACTIVE.store(false, Ordering::SeqCst);
-    NAV_SUPPRESS.store(true, Ordering::SeqCst);
-    NAV_BUTTON_PREV.store(false, Ordering::SeqCst);
-    hide_picker();
-    let osd = NAV_HWND.load(Ordering::SeqCst);
-    if osd != 0 {
-        unsafe {
-            let _ = KillTimer(HWND(osd as *mut _), TIMER_TRACK);
-        }
-    }
-}
-
-fn nav_tick() {
-    let osd = NAV_HWND.load(Ordering::SeqCst);
-    if osd == 0 {
-        end_nav();
-        return;
-    }
-    let osd = HWND(osd as *mut _);
-
-    let mut point = POINT::default();
-    unsafe {
-        let _ = GetCursorPos(&mut point);
-    }
-    let button = left_button_down();
-    let previous = NAV_BUTTON_PREV.swap(button, Ordering::SeqCst);
-    let hover = picker_hit(point.x, point.y);
-
-    // Esc للإلغاء.
-    let escape = (unsafe { GetAsyncKeyState(0x1B) } as u16 & 0x8000) != 0;
-    if escape {
-        log_line("nav cancel: escape");
-        end_nav();
-        return;
-    }
-
-    // انتهت المهلة.
-    if now_ms().saturating_sub(NAV_STARTED_MS.load(Ordering::SeqCst)) > NAV_TIMEOUT_MS {
-        log_line("nav cancel: timeout");
-        end_nav();
-        return;
-    }
-
-    // نقرة كاملة (ضغط ثم رفع) فوق خلية = انتقال.
-    if previous && !button {
-        log_line(&format!(
-            "nav click at ({},{}) hover={hover:?} cells={}",
-            point.x,
-            point.y,
-            PICKER.with(|picker| picker.borrow().cells.len())
-        ));
-        if let Some(index) = hover {
-            log_line(&format!("nav switch -> desktop {index}"));
-            STATE.with(|slot| {
-                if let Some(state) = slot.borrow().as_ref() {
-                    let _ = state.desktop.switch_to(index);
-                }
-            });
-        } else {
-            log_line("nav cancel: click outside");
-        }
-        end_nav();
-        return;
-    }
-
-    PICKER.with(|picker| {
-        let mut view = picker.borrow_mut();
-        if view.hover != hover {
-            view.hover = hover;
-            unsafe {
-                let _ = InvalidateRect(osd, None, true);
-            }
-        }
-    });
-}
-
-/* ------------------------- hotkey configuration -------------------------- */
 
 fn ensure_hook(state: &mut AppState) {
     if state.hook.is_some() {
