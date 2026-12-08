@@ -192,7 +192,8 @@ pub fn run() -> Result<(), String> {
     } else {
         w!("Local\\DeskTram.SingleInstance")
     };
-    let elevate_mode = std::env::args().any(|arg| arg == "--elevate");
+    let elevate_mode =
+        std::env::args().any(|arg| arg == "--elevate" || arg == "--elevated-startup");
     let mut mutex =
         unsafe { CreateMutexW(None, true, mutex_name) }.map_err(|err| err.to_string())?;
     let mut exists = unsafe { GetLastError() } == ERROR_ALREADY_EXISTS;
@@ -251,16 +252,15 @@ pub fn run() -> Result<(), String> {
         return Ok(());
     }
 
-    let desktop = open_desktops().map_err(|err| {
-        log_line(&format!("virtual desktop service error: {err}"));
-        strings(lang).service_error.to_string()
-    })?;
-
     if std::env::args().any(|arg| arg == "--elevated-startup") && is_admin() {
         if let Err(err) = set_elevated_task(true) {
             log_line(&format!("elevated startup task failed: {err}"));
         }
     }
+    let desktop = open_desktops().map_err(|err| {
+        log_line(&format!("virtual desktop service error: {err}"));
+        strings(lang).service_error.to_string()
+    })?;
 
     let instance = unsafe { GetModuleHandleW(None) }.map_err(|err| err.to_string())?;
 
@@ -1159,6 +1159,18 @@ fn elevated_task_enabled() -> bool {
         .unwrap_or(false)
 }
 
+/// يضبط المهمة: تعمل على البطارية، وبلا حد زمني.
+fn tune_elevated_task() {
+    #[allow(unused_imports)]
+    use std::os::windows::process::CommandExt;
+    let script = "Get-ScheduledTask -TaskName 'DeskTram' | ForEach-Object { $_.Settings.DisallowStartIfOnBatteries=$false; $_.Settings.StopIfGoingOnBatteries=$false; $_.Settings.ExecutionTimeLimit='PT0S'; Set-ScheduledTask -TaskName 'DeskTram' -Settings $_.Settings | Out-Null }";
+    let _ = std::process::Command::new("powershell")
+        .creation_flags(0x0800_0000)
+        .args(["-NoProfile", "-NonInteractive", "-Command", script])
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status();
+}
 /// إنشاء/حذف مهمة التشغيل التلقائي بصلاحيات مسؤول.
 fn set_elevated_task(enabled: bool) -> Result<(), String> {
     let mut command = std::process::Command::new("schtasks");
@@ -1180,6 +1192,10 @@ fn set_elevated_task(enabled: bool) -> Result<(), String> {
         .status()
         .map_err(|err| err.to_string())?;
     if status.success() {
+        if enabled {
+            let _ = disable_startup();
+            tune_elevated_task();
+        }
         Ok(())
     } else {
         Err(format!("schtasks exit {}", status.code().unwrap_or(-1)))
@@ -1460,12 +1476,12 @@ fn track_tick() {
 
     if !button_down {
         log_line(&format!("tick: button up -> clear (shown={shown})"));
+        hide_picker();
         if shown {
             if let Some(index) = hover {
                 commit_picker(target, index, overlay.follow_window, start_rect);
             }
         }
-        hide_picker();
         STATE.with(|slot| {
             if let Some(state) = slot.borrow_mut().as_mut() {
                 state.drag = None;

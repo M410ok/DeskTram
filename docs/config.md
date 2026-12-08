@@ -23,8 +23,7 @@
     "top_offset_px": 96,
     "follow_window": true,
     "cell_width": 180,
-    "cell_height": 120,
-    "max_cells": 8
+    "cell_height": 120
   },
   "log_level": "info"
 }
@@ -46,7 +45,6 @@
 | `overlay.top_offset_px` | 64–160 | `96` | بُعد الشريط عن الحافة (تحت Snap) |
 | `overlay.follow_window` | bool | `true` | الانتقال مع النافذة عند الإفلات |
 | `overlay.cell_width/height` | 120–260 / 90–180 | 180/120 | حجم الخلية |
-| `overlay.max_cells` | 4–8 | `8` | أقصى عدد خلايا قبل التصغير |
 | `log_level` | `off` \| `info` | `info` | `off` يوقف كتابة السجل |
 
 ## 3. صيغة الاختصار

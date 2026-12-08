@@ -28,7 +28,6 @@ fn main() {
         Ok(Command::StartupOff) => set_startup(false),
         Ok(Command::Settings) => {
             app::show_message("Settings are coming soon. / الإعدادات قريبًا.");
-            app::show_message("Settings are coming soon. / الإعدادات قريبًا.");
         }
         Ok(Command::Run) => {
             if let Err(message) = app::run() {
