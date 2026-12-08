@@ -5,7 +5,6 @@
 
 mod app;
 mod cli;
-mod dialog;
 mod log;
 mod startup;
 mod theme;

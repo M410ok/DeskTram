@@ -30,13 +30,13 @@ use windows::Win32::UI::WindowsAndMessaging::{
     MessageBoxW, PostMessageW, PostQuitMessage, RegisterClassW, RegisterWindowMessageW,
     SendMessageTimeoutW, SetForegroundWindow, SetTimer, SetWindowPos, SetWindowsHookExW,
     ShowWindow, TrackPopupMenu, TranslateMessage, UnhookWindowsHookEx, CS_HREDRAW, CS_VREDRAW,
-    CW_USEDEFAULT, HHOOK, HICON, HTCAPTION, HWND_TOP, HWND_TOPMOST, MB_ICONINFORMATION, MB_OK,
-    MF_CHECKED, MF_GRAYED, MF_STRING, MSG, SMTO_ABORTIFHUNG, SM_CXSCREEN, SM_CYSCREEN,
-    SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW, SW_HIDE,
-    SW_SHOWNOACTIVATE, SW_SHOWNORMAL, TPM_NONOTIFY, TPM_RETURNCMD, WH_KEYBOARD_LL, WM_APP,
-    WM_CLOSE, WM_DESTROY, WM_HOTKEY, WM_LBUTTONDBLCLK, WM_LBUTTONUP, WM_NCHITTEST, WM_PAINT,
-    WM_RBUTTONUP, WM_SETTINGCHANGE, WM_TIMER, WNDCLASSW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
-    WS_EX_TOPMOST, WS_POPUP,
+    CW_USEDEFAULT, HHOOK, HICON, HTCAPTION, HWND_TOP, HWND_TOPMOST, IDYES, MB_ICONINFORMATION,
+    MB_ICONWARNING, MB_OK, MB_RTLREADING, MB_YESNO, MF_CHECKED, MF_GRAYED, MF_STRING, MSG,
+    SMTO_ABORTIFHUNG, SM_CXSCREEN, SM_CYSCREEN, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
+    SWP_NOZORDER, SWP_SHOWWINDOW, SW_HIDE, SW_SHOWNOACTIVATE, SW_SHOWNORMAL, TPM_NONOTIFY,
+    TPM_RETURNCMD, WH_KEYBOARD_LL, WM_APP, WM_CLOSE, WM_DESTROY, WM_HOTKEY, WM_LBUTTONDBLCLK,
+    WM_LBUTTONUP, WM_NCHITTEST, WM_PAINT, WM_RBUTTONUP, WM_SETTINGCHANGE, WM_TIMER, WNDCLASSW,
+    WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
 };
 
 use windows::Win32::UI::Accessibility::{SetWinEventHook, UnhookWinEvent, HWINEVENTHOOK};
@@ -944,7 +944,19 @@ fn show_menu(hwnd: HWND) {
                             .map(|state| state.lang)
                             .unwrap_or(Lang::En)
                     });
-                    if crate::dialog::confirm(text.task_warning, lang == Lang::Ar) {
+                    let warning = wide(text.task_warning);
+                    let title = wide("DeskTram");
+                    let mut flags = MB_YESNO | MB_ICONWARNING;
+                    if lang == Lang::Ar {
+                        flags |= MB_RTLREADING;
+                    }
+                    let answer = MessageBoxW(
+                        None,
+                        PCWSTR(warning.as_ptr()),
+                        PCWSTR(title.as_ptr()),
+                        flags,
+                    );
+                    if answer == IDYES {
                         if let Err(err) = set_elevated_task(true) {
                             log_line(&format!("task create failed: {err}"));
                             show_message(text.task_failed);
@@ -1090,8 +1102,15 @@ fn set_elevated_task(enabled: bool) -> Result<(), String> {
 }
 /// رسالة للمستخدم حين لا يوجد كونسول (بناء GUI).
 pub fn show_message(text: &str) {
-    let rtl = wd_core::locales::detect() == Lang::Ar;
-    crate::dialog::message(text, rtl);
+    let title = wide("DeskTram");
+    let body = wide(text);
+    let mut flags = MB_OK | MB_ICONINFORMATION;
+    if wd_core::locales::detect() == Lang::Ar {
+        flags |= MB_RTLREADING;
+    }
+    unsafe {
+        let _ = MessageBoxW(None, PCWSTR(body.as_ptr()), PCWSTR(title.as_ptr()), flags);
+    }
 }
 
 pub fn request_quit() -> bool {
