@@ -28,16 +28,16 @@ use windows::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CallNextHookEx, CheckMenuItem, CreatePopupMenu, CreateWindowExW, DefWindowProcW,
     DestroyMenu, DestroyWindow, DispatchMessageW, FindWindowW, GetClientRect, GetCursorPos,
     GetForegroundWindow, GetMessageW, GetSystemMetrics, GetWindowRect, IsWindowVisible, IsZoomed,
-    KillTimer, LoadIconW, MessageBoxW, PostMessageW, PostQuitMessage, RegisterClassW,
-    RegisterWindowMessageW, SendMessageTimeoutW, SetForegroundWindow, SetTimer, SetWindowPos,
-    SetWindowsHookExW, ShowWindow, TrackPopupMenu, TranslateMessage, UnhookWindowsHookEx,
-    CS_HREDRAW, CS_VREDRAW, CW_USEDEFAULT, HHOOK, HICON, HTCAPTION, HWND_TOP, HWND_TOPMOST, IDYES,
-    MB_ICONINFORMATION, MB_ICONWARNING, MB_OK, MB_RTLREADING, MB_YESNO, MF_CHECKED, MF_GRAYED,
-    MF_STRING, MSG, SMTO_ABORTIFHUNG, SM_CXSCREEN, SM_CYSCREEN, SWP_NOACTIVATE, SWP_NOMOVE,
-    SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW, SW_HIDE, SW_SHOWNOACTIVATE, SW_SHOWNORMAL,
-    TPM_NONOTIFY, TPM_RETURNCMD, WH_KEYBOARD_LL, WM_APP, WM_CLOSE, WM_DESTROY, WM_HOTKEY,
-    WM_LBUTTONDBLCLK, WM_LBUTTONUP, WM_NCHITTEST, WM_PAINT, WM_RBUTTONUP, WM_SETTINGCHANGE,
-    WM_TIMER, WNDCLASSW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
+    KillTimer, MessageBoxW, PostMessageW, PostQuitMessage, RegisterClassW, RegisterWindowMessageW,
+    SendMessageTimeoutW, SetForegroundWindow, SetTimer, SetWindowPos, SetWindowsHookExW,
+    ShowWindow, TrackPopupMenu, TranslateMessage, UnhookWindowsHookEx, CS_HREDRAW, CS_VREDRAW,
+    CW_USEDEFAULT, HHOOK, HTCAPTION, HWND_TOP, HWND_TOPMOST, IDYES, MB_ICONINFORMATION,
+    MB_ICONWARNING, MB_OK, MB_RTLREADING, MB_YESNO, MF_CHECKED, MF_GRAYED, MF_STRING, MSG,
+    SMTO_ABORTIFHUNG, SM_CXSCREEN, SM_CYSCREEN, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
+    SWP_NOZORDER, SWP_SHOWWINDOW, SW_HIDE, SW_SHOWNOACTIVATE, SW_SHOWNORMAL, TPM_NONOTIFY,
+    TPM_RETURNCMD, WH_KEYBOARD_LL, WM_APP, WM_CLOSE, WM_DESTROY, WM_HOTKEY, WM_LBUTTONDBLCLK,
+    WM_LBUTTONUP, WM_NCHITTEST, WM_PAINT, WM_RBUTTONUP, WM_SETTINGCHANGE, WM_TIMER, WNDCLASSW,
+    WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
 };
 
 use windows::Win32::UI::Accessibility::{SetWinEventHook, UnhookWinEvent, HWINEVENTHOOK};
@@ -614,14 +614,6 @@ fn key_down(vk: i32) -> bool {
     (unsafe { GetAsyncKeyState(vk) } as u16 & 0x8000) != 0
 }
 
-fn win_down() -> bool {
-    key_down(VK_LWIN.0 as i32) || key_down(VK_RWIN.0 as i32)
-}
-
-fn shift_down() -> bool {
-    key_down(VK_SHIFT.0 as i32)
-}
-
 unsafe extern "system" fn wndproc(
     hwnd: HWND,
     message: u32,
@@ -856,14 +848,6 @@ fn remove_tray_icon(hwnd: HWND) {
     };
     unsafe {
         let _ = Shell_NotifyIconW(NIM_DELETE, &data);
-    }
-}
-
-/// هل يستخدم ويندوز الوضع الفاتح؟
-fn app_icon() -> HICON {
-    unsafe {
-        let module = GetModuleHandleW(None).unwrap_or_default();
-        LoadIconW(HINSTANCE(module.0), PCWSTR(1 as *const u16)).unwrap_or_default()
     }
 }
 
@@ -1393,43 +1377,6 @@ fn start_drag(hwnd: HWND) {
     });
 }
 
-fn end_drag() {
-    let down = (unsafe { GetAsyncKeyState(VK_LBUTTON.0 as i32) } as u16 & 0x8000) != 0;
-    log_line(&format!("drag end button_down={down}"));
-    // Ù‚Ø¯ ÙŠØµÙ„ MOVESIZEEND Ù‚Ø¨Ù„ Ø£Ù† ÙŠØ±Ù‰ Ø§Ù„Ù…Ø¤Ù‚Ù‘Øª Ø±ÙØ¹ Ø§Ù„Ø²Ø±ØŒ Ù„Ø°Ù„Ùƒ Ù†Ø­Ø³Ù… Ø§Ù„Ø¥ÙÙ„Ø§Øª Ù‡Ù†Ø§.
-    let mut point = POINT::default();
-    unsafe {
-        let _ = GetCursorPos(&mut point);
-    }
-    let commit = STATE.with(|slot| {
-        let guard = slot.borrow();
-        let state = guard.as_ref()?;
-        let drag = state.drag.as_ref()?;
-        if !PICKER.with(|picker| picker.borrow().visible) {
-            return None;
-        }
-        let index = picker_hit(point.x, point.y)?;
-        Some((
-            drag.hwnd,
-            index,
-            state.config.overlay.follow_window,
-            drag.start_rect,
-        ))
-    });
-    if let Some((target, index, follow, start_rect)) = commit {
-        commit_picker(target, index, follow, start_rect);
-    }
-    hide_picker();
-    STATE.with(|slot| {
-        let mut guard = slot.borrow_mut();
-        let Some(state) = guard.as_mut() else { return };
-        state.drag = None;
-        unsafe {
-            let _ = KillTimer(state.hwnd, TIMER_TRACK);
-        }
-    });
-}
-
 fn track_tick() {
     if NAV_ACTIVE.load(Ordering::SeqCst) {
         nav_tick();
@@ -1495,7 +1442,7 @@ fn track_tick() {
     let dwell_done = edge_started
         .map(|started| started.elapsed().as_millis() as u32 >= overlay.edge_dwell_ms)
         .unwrap_or(false);
-    let modifier_done = mode != wd_ui::OverlayMode::Off && ctrl_and_alt_down();
+    let modifier_done = mode != wd_ui::OverlayMode::Off && ctrl_alt_down();
 
     let mut now_shown = shown;
     if !shown && (dwell_done || modifier_done) {
@@ -1527,12 +1474,6 @@ fn track_tick() {
             }
         }
     });
-}
-
-fn ctrl_and_alt_down() -> bool {
-    let ctrl = (unsafe { GetAsyncKeyState(0x11) } as u16 & 0x8000) != 0;
-    let alt = (unsafe { GetAsyncKeyState(VK_MENU.0 as i32) } as u16 & 0x8000) != 0;
-    ctrl && alt
 }
 
 fn show_picker(osd: HWND, _target: HWND, lang: Lang, overlay: &wd_core::config::OverlayConfig) {
