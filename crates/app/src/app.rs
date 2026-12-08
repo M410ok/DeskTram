@@ -8,12 +8,12 @@ use windows::Win32::Foundation::{
     CloseHandle, GetLastError, SetLastError, ERROR_ALREADY_EXISTS, HINSTANCE, HWND, LPARAM,
     LRESULT, POINT, RECT, WIN32_ERROR, WPARAM,
 };
-use windows::Win32::Graphics::Gdi::{InvalidateRect, UpdateWindow};
+use windows::Win32::Graphics::Gdi::UpdateWindow;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Threading::CreateMutexW;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    GetAsyncKeyState, RegisterHotKey, UnregisterHotKey, HOT_KEY_MODIFIERS, MOD_ALT, MOD_CONTROL,
-    MOD_SHIFT, MOD_WIN, VK_LEFT, VK_RIGHT,
+    RegisterHotKey, UnregisterHotKey, HOT_KEY_MODIFIERS, MOD_ALT, MOD_CONTROL, MOD_SHIFT, MOD_WIN,
+    VK_LEFT, VK_RIGHT,
 };
 use windows::Win32::UI::Shell::{
     IsUserAnAdmin, ShellExecuteW, Shell_NotifyIconW, NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD,
@@ -21,15 +21,14 @@ use windows::Win32::UI::Shell::{
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CheckMenuItem, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu,
-    DestroyWindow, DispatchMessageW, FindWindowW, GetCursorPos, GetMessageW, IsZoomed, KillTimer,
+    DestroyWindow, DispatchMessageW, FindWindowW, GetCursorPos, GetMessageW, KillTimer,
     MessageBoxW, PostMessageW, PostQuitMessage, RegisterClassW, RegisterWindowMessageW,
-    SendMessageTimeoutW, SetForegroundWindow, SetTimer, SetWindowPos, SetWindowsHookExW,
-    ShowWindow, TrackPopupMenu, TranslateMessage, UnhookWindowsHookEx, CS_HREDRAW, CS_VREDRAW,
-    CW_USEDEFAULT, HHOOK, HTCAPTION, HWND_TOP, HWND_TOPMOST, IDYES, MB_ICONINFORMATION,
-    MB_ICONWARNING, MB_OK, MB_RTLREADING, MB_YESNO, MF_CHECKED, MF_GRAYED, MF_STRING, MSG,
-    SMTO_ABORTIFHUNG, SWP_NOACTIVATE, SWP_NOZORDER, SWP_SHOWWINDOW, SW_HIDE, SW_SHOWNOACTIVATE,
-    SW_SHOWNORMAL, TPM_NONOTIFY, TPM_RETURNCMD, WH_KEYBOARD_LL, WM_APP, WM_CLOSE, WM_DESTROY,
-    WM_HOTKEY, WM_LBUTTONDBLCLK, WM_LBUTTONUP, WM_NCHITTEST, WM_PAINT, WM_RBUTTONUP,
+    SetForegroundWindow, SetTimer, SetWindowPos, SetWindowsHookExW, ShowWindow, TrackPopupMenu,
+    TranslateMessage, UnhookWindowsHookEx, CS_HREDRAW, CS_VREDRAW, CW_USEDEFAULT, HHOOK,
+    HWND_TOPMOST, IDYES, MB_ICONINFORMATION, MB_ICONWARNING, MB_OK, MB_RTLREADING, MB_YESNO,
+    MF_CHECKED, MF_GRAYED, MF_STRING, MSG, SWP_NOACTIVATE, SWP_SHOWWINDOW, SW_HIDE,
+    SW_SHOWNOACTIVATE, SW_SHOWNORMAL, TPM_NONOTIFY, TPM_RETURNCMD, WH_KEYBOARD_LL, WM_APP,
+    WM_CLOSE, WM_DESTROY, WM_HOTKEY, WM_LBUTTONDBLCLK, WM_LBUTTONUP, WM_PAINT, WM_RBUTTONUP,
     WM_SETTINGCHANGE, WM_TIMER, WNDCLASSW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
     WS_POPUP,
 };
@@ -38,14 +37,14 @@ use windows::Win32::UI::Accessibility::{SetWinEventHook, UnhookWinEvent, HWINEVE
 use windows::Win32::UI::HiDpi::{
     SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
 };
-use windows::Win32::UI::Input::KeyboardAndMouse::VK_LBUTTON;
 
+use crate::drag::{picker_hit, start_drag, track_tick, win_event_proc};
 use crate::hotkey::{
     combo_mods, combo_name, keyboard_hook, probe_free, HOOK_HWND, HOTKEY_LEFT_ID, HOTKEY_MODS,
     HOTKEY_RIGHT_ID, NEXT_VK, PREV_VK,
 };
 use crate::log::{log_line, open_log_folder, set_enabled};
-use crate::nav::{end_nav, nav_tick, start_nav};
+use crate::nav::{end_nav, start_nav};
 use crate::osd::paint;
 use crate::picker::{show_picker, PICKER};
 pub use crate::startup::set_startup;
@@ -62,15 +61,15 @@ pub(crate) const TIMER_OSD: usize = 1;
 pub(crate) const TIMER_TRACK: usize = 2;
 const TIMER_TRAY: usize = 3;
 
-const WM_DRAG_START: u32 = WM_APP + 6;
-const WM_DRAG_END: u32 = WM_APP + 7;
+pub(crate) const WM_DRAG_START: u32 = WM_APP + 6;
+pub(crate) const WM_DRAG_END: u32 = WM_APP + 7;
 const WM_NAV_SHOW: u32 = WM_APP + 8;
 const WM_SET_HOTKEY: u32 = WM_APP + 10;
 const WM_OPEN_MENU: u32 = WM_APP + 11;
 const WM_ABOUT: u32 = WM_APP + 12;
-const EVENT_MOVESIZESTART: u32 = 0x000A;
-const EVENT_MOVESIZEEND: u32 = 0x000B;
-const EDGE_BAND_PX: i32 = 24;
+pub(crate) const EVENT_MOVESIZESTART: u32 = 0x000A;
+pub(crate) const EVENT_MOVESIZEEND: u32 = 0x000B;
+pub(crate) const EDGE_BAND_PX: i32 = 24;
 pub(crate) const TRACK_MS: u32 = 16;
 /// ثبات Ctrl+Alt قبل فتح شريط التنقّل.
 const NAV_DWELL_MS: u32 = 350;
@@ -127,16 +126,16 @@ pub(crate) struct AppState {
     pub(crate) hwnd: HWND,
     hook: Option<HHOOK>,
     winevent: Option<HWINEVENTHOOK>,
-    drag: Option<DragState>,
+    pub(crate) drag: Option<DragState>,
     hotkey_mods: u32,
 }
 
-struct DragState {
-    hwnd: HWND,
-    start_rect: RECT,
-    shown: bool,
-    edge_since: Option<std::time::Instant>,
-    hover: Option<u32>,
+pub(crate) struct DragState {
+    pub(crate) hwnd: HWND,
+    pub(crate) start_rect: RECT,
+    pub(crate) shown: bool,
+    pub(crate) edge_since: Option<std::time::Instant>,
+    pub(crate) hover: Option<u32>,
 }
 
 thread_local! {
@@ -1067,7 +1066,7 @@ fn request_move(direction: i32) {
     });
 }
 
-fn show_osd(state: &mut AppState, title: &str, subtitle: &str) {
+pub(crate) fn show_osd(state: &mut AppState, title: &str, subtitle: &str) {
     if !state.config.osd.enabled {
         return;
     }
@@ -1099,260 +1098,6 @@ fn show_osd(state: &mut AppState, title: &str, subtitle: &str) {
 }
 
 /* ------------------------------ M2: picker ------------------------------ */
-
-unsafe extern "system" fn win_event_proc(
-    _hook: HWINEVENTHOOK,
-    event: u32,
-    hwnd: HWND,
-    _id_object: i32,
-    _id_child: i32,
-    _thread: u32,
-    _time: u32,
-) {
-    let target = HOOK_HWND.load(Ordering::SeqCst);
-    if target == 0 || hwnd.0.is_null() {
-        return;
-    }
-    let message = match event {
-        EVENT_MOVESIZESTART => WM_DRAG_START,
-        EVENT_MOVESIZEEND => WM_DRAG_END,
-        _ => return,
-    };
-    let _ = PostMessageW(
-        HWND(target as *mut _),
-        message,
-        WPARAM(hwnd.0 as usize),
-        LPARAM(0),
-    );
-}
-
-/// هل بدأ السحب من شريط العنوان (وليس من حافة تحجيم)؟
-fn drag_on_caption(hwnd: HWND) -> bool {
-    let (x, y) = cursor_position();
-    let lparam = LPARAM((((y as isize) & 0xFFFF) << 16) | ((x as isize) & 0xFFFF));
-    let mut result: usize = 0;
-    let handled = unsafe {
-        SendMessageTimeoutW(
-            hwnd,
-            WM_NCHITTEST,
-            WPARAM(0),
-            lparam,
-            SMTO_ABORTIFHUNG,
-            250,
-            Some(&mut result),
-        )
-    };
-    handled.0 != 0 && result as u32 == HTCAPTION
-}
-
-fn start_drag(hwnd: HWND) {
-    if hwnd.0.is_null() || wd_core::window::is_shell_window(hwnd) {
-        return;
-    }
-    if !drag_on_caption(hwnd) {
-        return;
-    }
-    // السحب يلغي وضع التنقّل إن كان مفتوحًا.
-    if NAV_ACTIVE.load(Ordering::SeqCst) {
-        end_nav();
-    }
-    let Some(rect) = wd_core::window::rect(hwnd) else {
-        return;
-    };
-    DRAG_ACTIVE.store(true, Ordering::SeqCst);
-    STATE.with(|slot| {
-        let mut guard = slot.borrow_mut();
-        let Some(state) = guard.as_mut() else { return };
-        log_line(&format!(
-            "drag start hwnd={:?} zoomed={} rect=({},{},{},{})",
-            hwnd.0,
-            unsafe { IsZoomed(hwnd).as_bool() },
-            rect.left,
-            rect.top,
-            rect.right,
-            rect.bottom
-        ));
-        state.drag = Some(DragState {
-            hwnd,
-            start_rect: rect,
-            shown: false,
-            edge_since: None,
-            hover: None,
-        });
-        unsafe {
-            let _ = SetTimer(state.hwnd, TIMER_TRACK, TRACK_MS, None);
-        }
-    });
-}
-
-fn track_tick() {
-    if NAV_ACTIVE.load(Ordering::SeqCst) {
-        nav_tick();
-        return;
-    }
-    let mut point = POINT::default();
-    unsafe {
-        let _ = GetCursorPos(&mut point);
-    }
-    let button_down = (unsafe { GetAsyncKeyState(VK_LBUTTON.0 as i32) } as u16 & 0x8000) != 0;
-
-    let snapshot = STATE.with(|slot| {
-        let guard = slot.borrow();
-        let state = guard.as_ref()?;
-        let drag = state.drag.as_ref()?;
-        Some((
-            state.hwnd,
-            drag.hwnd,
-            drag.start_rect,
-            drag.shown,
-            drag.hover,
-            drag.edge_since,
-            state.config.overlay.clone(),
-            state.lang,
-        ))
-    });
-    let Some((osd, target, start_rect, shown, hover, edge_since, overlay, lang)) = snapshot else {
-        return;
-    };
-
-    if !button_down {
-        log_line(&format!("tick: button up -> clear (shown={shown})"));
-        hide_picker();
-        if shown {
-            if let Some(index) = hover {
-                commit_picker(target, index, overlay.follow_window, start_rect);
-            }
-        }
-        STATE.with(|slot| {
-            if let Some(state) = slot.borrow_mut().as_mut() {
-                state.drag = None;
-                DRAG_ACTIVE.store(false, Ordering::SeqCst);
-                unsafe {
-                    let _ = KillTimer(state.hwnd, TIMER_TRACK);
-                }
-            }
-        });
-        return;
-    }
-
-    // لا نلغي الجلسة عند تغيّر الحجم: إرجاع النافذة المكبّرة يغيّر الحجم
-    // أثناء السحب نفسه، وكان ذلك يقتل الجلسة قبل أول نبضة.
-
-    let mode = wd_ui::OverlayMode::parse(&overlay.mode);
-    let in_band = point.y <= EDGE_BAND_PX;
-    let edge_started = if mode.edge_enabled() && in_band {
-        edge_since.or_else(|| Some(std::time::Instant::now()))
-    } else if !in_band {
-        None
-    } else {
-        edge_since
-    };
-    let dwell_done = edge_started
-        .map(|started| started.elapsed().as_millis() as u32 >= overlay.edge_dwell_ms)
-        .unwrap_or(false);
-    let modifier_done = mode != wd_ui::OverlayMode::Off && ctrl_alt_down();
-
-    let mut now_shown = shown;
-    if !shown && (dwell_done || modifier_done) {
-        show_picker(osd, target, lang, &overlay);
-        now_shown = true;
-    }
-
-    if now_shown {
-        // إذا انتقل السحب إلى شاشة أخرى، أعد تثبيت الشريط عليها.
-        let (screen, _) = crate::monitor::at_cursor();
-        let stale = PICKER.with(|picker| {
-            let view = picker.borrow();
-            view.mon_x != screen.x || view.mon_y != screen.y
-        });
-        if stale {
-            show_picker(osd, target, lang, &overlay);
-        }
-    }
-
-    let new_hover = if now_shown {
-        picker_hit(point.x, point.y)
-    } else {
-        None
-    };
-
-    STATE.with(|slot| {
-        let mut guard = slot.borrow_mut();
-        let Some(state) = guard.as_mut() else { return };
-        if let Some(drag) = state.drag.as_mut() {
-            drag.shown = now_shown;
-            drag.edge_since = edge_started;
-            drag.hover = new_hover;
-        }
-    });
-    PICKER.with(|picker| {
-        let mut view = picker.borrow_mut();
-        if view.hover != new_hover {
-            view.hover = new_hover;
-            unsafe {
-                let _ = InvalidateRect(osd, None, true);
-            }
-        }
-    });
-}
-
-pub(crate) fn hide_picker() {
-    PICKER.with(|picker| picker.borrow_mut().visible = false);
-    STATE.with(|slot| {
-        if let Some(state) = slot.borrow().as_ref() {
-            unsafe {
-                let _ = ShowWindow(state.hwnd, SW_HIDE);
-            }
-        }
-    });
-}
-
-pub(crate) fn picker_hit(x: i32, y: i32) -> Option<u32> {
-    PICKER.with(|picker| {
-        picker
-            .borrow()
-            .cells
-            .iter()
-            .find(|cell| cell.contains(x, y))
-            .map(|cell| cell.index)
-    })
-}
-
-fn commit_picker(target: HWND, index: u32, follow: bool, start_rect: RECT) {
-    log_line(&format!("picker commit -> desktop {index} follow {follow}"));
-    // لا نعيد فتح شريط التنقّل فورًا بعد الإفلات لو كان Ctrl+Alt ما زال مضغوطًا.
-    NAV_SUPPRESS.store(true, Ordering::SeqCst);
-    STATE.with(|slot| {
-        let mut guard = slot.borrow_mut();
-        let Some(state) = guard.as_mut() else { return };
-        // لا نعيد النافذة لموضعها القديم؛ تبقى حيث أفلتها المستخدم.
-        // الاستثناء الوحيد: لو كبّرها Snap أثناء السحب، نعيد حجمها الأصلي.
-        if unsafe { IsZoomed(target).as_bool() } {
-            unsafe {
-                let _ = SetWindowPos(
-                    target,
-                    HWND_TOP,
-                    start_rect.left,
-                    start_rect.top,
-                    start_rect.right - start_rect.left,
-                    start_rect.bottom - start_rect.top,
-                    SWP_NOZORDER | SWP_NOACTIVATE,
-                );
-            }
-        }
-        if state.desktop.move_window(target, index).is_err() {
-            let text = strings(state.lang);
-            show_osd(state, text.cannot_move, &wd_core::window::app_name(target));
-            return;
-        }
-        if follow {
-            let _ = state.desktop.switch_to(index);
-        }
-        unsafe {
-            let _ = SetForegroundWindow(target);
-        }
-    });
-}
 
 fn ensure_hook(state: &mut AppState) {
     if state.hook.is_some() {
