@@ -176,6 +176,20 @@ mod tests {
     }
 
     #[test]
+    fn handles_negative_origin_monitor() {
+        let config = OverlayConfig::default();
+        let left = Screen {
+            x: -1920,
+            y: 0,
+            width: 1920,
+            height: 1080,
+        };
+        let layout = layout(3, false, left, &config);
+        assert!(layout.cells[0].left >= -1920);
+        assert!(layout.cells[2].right <= 0);
+    }
+
+    #[test]
     fn many_desktops_stay_on_screen() {
         let config = OverlayConfig::default();
         let layout = layout(40, false, screen(), &config);

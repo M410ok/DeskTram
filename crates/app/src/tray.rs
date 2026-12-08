@@ -3,19 +3,22 @@
 use windows::core::{w, PCWSTR};
 use windows::Win32::Foundation::{GetLastError, HWND, LPARAM, POINT, WPARAM};
 use windows::Win32::UI::Shell::{
-    IsUserAnAdmin, ShellExecuteW, Shell_NotifyIconW, NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD,
-    NIM_DELETE, NOTIFYICONDATAW,
+    Shell_NotifyIconW, NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NOTIFYICONDATAW,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CheckMenuItem, CreatePopupMenu, DestroyMenu, DestroyWindow, FindWindowW,
     GetCursorPos, MessageBoxW, PostMessageW, SetForegroundWindow, TrackPopupMenu, IDYES,
     MB_ICONINFORMATION, MB_ICONWARNING, MB_OK, MB_RTLREADING, MB_YESNO, MF_CHECKED, MF_GRAYED,
-    MF_STRING, SW_SHOWNORMAL, TPM_NONOTIFY, TPM_RETURNCMD, WM_CLOSE,
+    MF_STRING, TPM_NONOTIFY, TPM_RETURNCMD, WM_CLOSE,
 };
 
 use crate::app::{
     show_hotkey_menu, CMD_ABOUT, CMD_ELEVATE, CMD_EXIT, CMD_HOTKEY, CMD_LOGS, CMD_STARTUP,
     CMD_TASK, STATE, WM_TRAY,
+};
+use crate::elevate::{
+    elevated_task_enabled, is_admin, relaunch_elevated, relocate_to_program_files,
+    set_elevated_task,
 };
 use crate::log::{log_line, open_log_folder};
 use crate::startup::{disable_startup, enable_startup, is_startup_enabled};
@@ -229,127 +232,6 @@ pub fn is_running() -> bool {
 
 /// يطلب من النسخة العاملة الخروج.
 /// ينقل التطبيق إلى Program Files ويعيد تشغيله من هناك كمسؤول.
-fn relocate_to_program_files() -> Result<(), String> {
-    let program_files =
-        std::env::var_os("ProgramFiles").ok_or_else(|| "ProgramFiles is not set".to_string())?;
-    let target_dir = std::path::PathBuf::from(program_files).join("DeskTram");
-    let exe = std::env::current_exe().map_err(|err| err.to_string())?;
-    let target = target_dir.join("DeskTram.exe");
-    if exe == target {
-        // التطبيق في مكانه الآمن: أنشئ المهمة مباشرة.
-        set_elevated_task(true)?;
-        return Ok(());
-    }
-    std::fs::create_dir_all(&target_dir).map_err(|err| format!("create dir: {err}"))?;
-    // نسخ ذرّي: اكتب ملفًا مؤقتًا ثم استبدل الهدف.
-    let temp = target.with_extension("exe.new");
-    std::fs::copy(&exe, &temp).map_err(|err| format!("copy: {err}"))?;
-    let source_size = std::fs::metadata(&exe).map(|meta| meta.len()).unwrap_or(0);
-    let copied_size = std::fs::metadata(&temp).map(|meta| meta.len()).unwrap_or(0);
-    if source_size == 0 || source_size != copied_size {
-        let _ = std::fs::remove_file(&temp);
-        return Err("copy verification failed".to_string());
-    }
-    if target.exists() {
-        std::fs::remove_file(&target).map_err(|err| format!("replace: {err}"))?;
-    }
-    std::fs::rename(&temp, &target).map_err(|err| format!("rename: {err}"))?;
-    std::process::Command::new(&target)
-        .args(["--run", "--elevated-startup"])
-        .spawn()
-        .map_err(|err| format!("launch: {err}"))?;
-    log_line(&format!("relocated to {}", target.display()));
-    let _ = request_quit();
-    Ok(())
-}
-/// هل تعمل الأداة بصلاحيات مسؤول؟
-pub(crate) fn is_admin() -> bool {
-    unsafe { IsUserAnAdmin().as_bool() }
-}
-
-/// إعادة تشغيل الأداة بصلاحيات مسؤول ثم إغلاق النسخة الحالية.
-fn relaunch_elevated() {
-    let Ok(exe) = std::env::current_exe() else {
-        return;
-    };
-    let file = wide(&exe.to_string_lossy());
-    let result = unsafe {
-        ShellExecuteW(
-            None,
-            w!("runas"),
-            PCWSTR(file.as_ptr()),
-            w!("--elevate"),
-            PCWSTR::null(),
-            SW_SHOWNORMAL,
-        )
-    };
-    if result.0 as usize > 32 {
-        log_line("relaunch elevated requested");
-        let _ = request_quit();
-    } else {
-        log_line(&format!("relaunch elevated failed {}", result.0 as usize));
-    }
-}
-
-const TASK_NAME: &str = "DeskTram";
-
-/// هل يوجد تشغيل تلقائي بصلاحيات مسؤول (مهمة مجدولة)؟
-pub(crate) fn elevated_task_enabled() -> bool {
-    #[allow(unused_imports)]
-    use std::os::windows::process::CommandExt;
-    std::process::Command::new("schtasks")
-        .creation_flags(0x0800_0000)
-        .args(["/query", "/tn", TASK_NAME])
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .status()
-        .map(|status| status.success())
-        .unwrap_or(false)
-}
-
-/// يضبط المهمة: تعمل على البطارية، وبلا حد زمني.
-pub(crate) fn tune_elevated_task() {
-    #[allow(unused_imports)]
-    use std::os::windows::process::CommandExt;
-    let script = "Get-ScheduledTask -TaskName 'DeskTram' | ForEach-Object { $_.Settings.DisallowStartIfOnBatteries=$false; $_.Settings.StopIfGoingOnBatteries=$false; $_.Settings.ExecutionTimeLimit='PT0S'; Set-ScheduledTask -TaskName 'DeskTram' -Settings $_.Settings | Out-Null }";
-    let _ = std::process::Command::new("powershell")
-        .creation_flags(0x0800_0000)
-        .args(["-NoProfile", "-NonInteractive", "-Command", script])
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .status();
-}
-/// إنشاء/حذف مهمة التشغيل التلقائي بصلاحيات مسؤول.
-pub(crate) fn set_elevated_task(enabled: bool) -> Result<(), String> {
-    let mut command = std::process::Command::new("schtasks");
-    if enabled {
-        let exe = std::env::current_exe().map_err(|err| err.to_string())?;
-        let run = format!("\"{}\" --run", exe.display());
-        command.args([
-            "/create", "/tn", TASK_NAME, "/tr", &run, "/sc", "onlogon", "/rl", "highest", "/f",
-        ]);
-    } else {
-        command.args(["/delete", "/tn", TASK_NAME, "/f"]);
-    }
-    #[allow(unused_imports)]
-    use std::os::windows::process::CommandExt;
-    let status = command
-        .creation_flags(0x0800_0000)
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .status()
-        .map_err(|err| err.to_string())?;
-    if status.success() {
-        if enabled {
-            let _ = disable_startup();
-            tune_elevated_task();
-        }
-        Ok(())
-    } else {
-        Err(format!("schtasks exit {}", status.code().unwrap_or(-1)))
-    }
-}
-/// رسالة للمستخدم حين لا يوجد كونسول (بناء GUI).
 pub fn show_message(text: &str) {
     let title = wide("DeskTram");
     let body = wide(text);

@@ -109,6 +109,7 @@ crates/
   hooks/   shortcut parsing, window move/size tracking
   ui/      overlay layout and theme constants
   app/     the binary: lifecycle, tray, hotkeys, picker, CLI
+packaging/ wrapper .cmd scripts shipped next to the exe
 docs/      architecture, overlay, builds, config, privacy
 ```
 

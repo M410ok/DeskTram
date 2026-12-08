@@ -33,6 +33,7 @@ use windows::Win32::UI::HiDpi::{
 };
 
 use crate::drag::{start_drag, track_tick, win_event_proc};
+use crate::elevate::{elevated_task_enabled, is_admin, set_elevated_task, tune_elevated_task};
 use crate::hotkey::{
     combo_mods, combo_name, keyboard_hook, probe_free, HOOK_HWND, HOTKEY_LEFT_ID, HOTKEY_MODS,
     HOTKEY_RIGHT_ID, NEXT_VK, PREV_VK,
@@ -44,10 +45,7 @@ use crate::picker::{picker_hit, show_picker, PICKER};
 pub use crate::startup::set_startup;
 use crate::startup::{migrate_startup, refresh_startup_path};
 use crate::theme::{refresh_theme_icons, system_uses_light_theme, themed_icon};
-use crate::tray::{
-    add_tray_icon, current_strings, elevated_task_enabled, is_admin, remove_tray_icon,
-    set_elevated_task, show_about, show_menu, tune_elevated_task,
-};
+use crate::tray::{add_tray_icon, current_strings, remove_tray_icon, show_about, show_menu};
 pub use crate::tray::{is_running, request_quit, show_message};
 use crate::util::{ctrl_alt_down, cursor_position, left_button_down, wide};
 use wd_core::locales::{strings, Lang};
@@ -272,11 +270,13 @@ pub fn run() -> Result<(), String> {
 
     EDGE_NAV.store(config.overlay.edge_nav, Ordering::SeqCst);
     let hotkey_mods = combo_mods(&config.hotkey.next);
-    if let Ok(spec) = wd_hooks::HotkeySpec::parse(&config.hotkey.next) {
-        NEXT_VK.store(spec.vk, Ordering::SeqCst);
+    match wd_hooks::HotkeySpec::parse(&config.hotkey.next) {
+        Ok(spec) => NEXT_VK.store(spec.vk, Ordering::SeqCst),
+        Err(err) => log_line(&format!("invalid hotkey.next: {err}")),
     }
-    if let Ok(spec) = wd_hooks::HotkeySpec::parse(&config.hotkey.prev) {
-        PREV_VK.store(spec.vk, Ordering::SeqCst);
+    match wd_hooks::HotkeySpec::parse(&config.hotkey.prev) {
+        Ok(spec) => PREV_VK.store(spec.vk, Ordering::SeqCst),
+        Err(err) => log_line(&format!("invalid hotkey.prev: {err}")),
     }
     HOTKEY_MODS.store(hotkey_mods as isize, Ordering::SeqCst);
 
@@ -875,7 +875,7 @@ pub(crate) fn show_hotkey_menu(hwnd: HWND) {
         for (id, name, mods) in presets {
             let status = if mods == current {
                 text.hotkey_current
-            } else if probe_free(hwnd, mods, 0x25) {
+            } else if probe_free(hwnd, mods, NEXT_VK.load(Ordering::SeqCst)) {
                 text.hotkey_free
             } else {
                 text.hotkey_reserved

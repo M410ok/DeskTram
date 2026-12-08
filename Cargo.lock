@@ -4,7 +4,7 @@ version = 3
 
 [[package]]
 name = "desktram"
-version = "0.2.8"
+version = "0.2.9"
 dependencies = [
  "wd-core",
  "wd-hooks",
@@ -135,7 +135,7 @@ checksum = "a2c754d6c33795a1c324727428e5a7dedb5b06195f9890bdbcba760d3e246563"
 
 [[package]]
 name = "wd-core"
-version = "0.2.8"
+version = "0.2.9"
 dependencies = [
  "serde",
  "serde_json",
@@ -145,14 +145,14 @@ dependencies = [
 
 [[package]]
 name = "wd-hooks"
-version = "0.2.8"
+version = "0.2.9"
 dependencies = [
  "windows",
 ]
 
 [[package]]
 name = "wd-ui"
-version = "0.2.8"
+version = "0.2.9"
 dependencies = [
  "wd-core",
  "windows",

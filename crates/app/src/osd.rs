@@ -22,7 +22,8 @@ pub(crate) fn paint(hwnd: HWND) {
         let _ = GetClientRect(hwnd, &mut client);
     }
 
-    let brush = unsafe { CreateSolidBrush(COLORREF(0x001E_1E1E)) };
+    let brush =
+        unsafe { CreateSolidBrush(COLORREF(wd_ui::theme::colorref(wd_ui::theme::PANEL_BG))) };
     unsafe {
         FillRect(hdc, &client, brush);
         let _ = DeleteObject(HGDIOBJ(brush.0));
@@ -52,7 +53,7 @@ pub(crate) fn paint(hwnd: HWND) {
         &mut title_rect,
         &title,
         26 * percent / 100,
-        0x00FF_FFFF,
+        wd_ui::theme::colorref(wd_ui::theme::TEXT),
     );
     let mut subtitle_rect = RECT {
         left: margin,
@@ -65,7 +66,7 @@ pub(crate) fn paint(hwnd: HWND) {
         &mut subtitle_rect,
         &subtitle,
         13 * percent / 100,
-        0x00B0_B0B0,
+        wd_ui::theme::colorref(wd_ui::theme::TEXT_DIM),
     );
     unsafe {
         let _ = EndPaint(hwnd, &paint_struct);
@@ -87,7 +88,8 @@ fn paint_picker(hdc: windows::Win32::Graphics::Gdi::HDC, client: &RECT) {
         )
     });
 
-    let panel = unsafe { CreateSolidBrush(COLORREF(0x001E_1E1E)) };
+    let panel =
+        unsafe { CreateSolidBrush(COLORREF(wd_ui::theme::colorref(wd_ui::theme::PANEL_BG))) };
     unsafe {
         FillRect(hdc, client, panel);
         let _ = DeleteObject(HGDIOBJ(panel.0));
@@ -104,7 +106,7 @@ fn paint_picker(hdc: windows::Win32::Graphics::Gdi::HDC, client: &RECT) {
         let color = if hovered {
             accent & 0x00FF_FFFF
         } else {
-            0x002B_2B2B
+            wd_ui::theme::colorref(wd_ui::theme::CELL_BG)
         };
         let brush = unsafe { CreateSolidBrush(COLORREF(color)) };
         unsafe {
@@ -129,7 +131,13 @@ fn paint_picker(hdc: windows::Win32::Graphics::Gdi::HDC, client: &RECT) {
             }
         }
         let label = names.get(cell.index as usize).cloned().unwrap_or_default();
-        draw_centered(hdc, &mut rect, &label, 15 * percent / 100, 0x00FF_FFFF);
+        draw_centered(
+            hdc,
+            &mut rect,
+            &label,
+            15 * percent / 100,
+            wd_ui::theme::colorref(wd_ui::theme::TEXT),
+        );
     }
 
     // الترويسة بعد الخلفية حتى تبقى ظاهرة.
@@ -153,7 +161,7 @@ fn paint_picker(hdc: windows::Win32::Graphics::Gdi::HDC, client: &RECT) {
                 &mut area,
                 &header_text,
                 13 * percent / 100,
-                0x00B0_B0B0,
+                wd_ui::theme::colorref(wd_ui::theme::TEXT_DIM),
             );
         }
     }

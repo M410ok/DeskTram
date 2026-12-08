@@ -18,7 +18,6 @@ pub const CELL_W: i32 = 180;
 pub const CELL_H: i32 = 120;
 pub const CELL_GAP: i32 = 16;
 pub const CELL_RADIUS: i32 = 14;
-pub const MIN_CELL_W: i32 = 96;
 
 pub const FADE_MS: u32 = 120;
 pub const HOVER_MS: u32 = 90;
@@ -30,3 +29,22 @@ pub const FONT_FAMILY: &str = "Segoe UI";
 pub const FONT_TITLE_SIZE: i32 = 20;
 pub const FONT_APP_SIZE: i32 = 11;
 pub const FONT_CELL_SIZE: i32 = 15;
+/// يحوّل لونًا بصيغة 0xAARRGGBB إلى COLORREF (0x00BBGGRR).
+pub const fn colorref(argb: u32) -> u32 {
+    let r = (argb >> 16) & 0xFF;
+    let g = (argb >> 8) & 0xFF;
+    let b = argb & 0xFF;
+    (b << 16) | (g << 8) | r
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn converts_argb_to_colorref_without_changing_values() {
+        assert_eq!(colorref(PANEL_BG), 0x001E_1E1E);
+        assert_eq!(colorref(CELL_BG), 0x002B_2B2B);
+        assert_eq!(colorref(TEXT), 0x00FF_FFFF);
+        assert_eq!(colorref(TEXT_DIM), 0x00B0_B0B0);
+    }
+}
