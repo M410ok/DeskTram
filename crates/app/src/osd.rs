@@ -215,6 +215,11 @@ fn draw_centered(
         }
     }
 
+    if !fits {
+        // لا شيء اتّسع: استخدم أصغر حجم ثم اقتطع.
+        chosen = (size / 3).max(14);
+    }
+
     let font = unsafe { CreateFontW(chosen, 0, 0, 0, 400, 0, 0, 0, 1, 0, 0, 5, 0, w!("Segoe UI")) };
     let old = unsafe { SelectObject(hdc, HGDIOBJ(font.0)) };
     unsafe {

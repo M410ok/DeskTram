@@ -5,7 +5,6 @@ use std::sync::atomic::{AtomicIsize, AtomicU32, Ordering};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     RegisterHotKey, UnregisterHotKey, HOT_KEY_MODIFIERS, MOD_ALT, MOD_CONTROL, MOD_SHIFT, MOD_WIN,
-    VK_LEFT,
 };
 use windows::Win32::UI::WindowsAndMessaging::{CallNextHookEx, PostMessageW, WM_HOTKEY};
 
@@ -78,10 +77,9 @@ pub(crate) fn combo_name(mods: u32) -> &'static str {
 }
 
 /// هل يمكن تسجيل هذا الاختصار الآن؟ (نحاول ثم نلغي)
-pub(crate) fn probe_free(hwnd: HWND, mods: u32) -> bool {
+pub(crate) fn probe_free(hwnd: HWND, mods: u32, vk: u32) -> bool {
     const PROBE_ID: i32 = 9100;
-    let ok = unsafe { RegisterHotKey(hwnd, PROBE_ID, HOT_KEY_MODIFIERS(mods), VK_LEFT.0 as u32) }
-        .is_ok();
+    let ok = unsafe { RegisterHotKey(hwnd, PROBE_ID, HOT_KEY_MODIFIERS(mods), vk) }.is_ok();
     if ok {
         unsafe {
             let _ = UnregisterHotKey(hwnd, PROBE_ID);

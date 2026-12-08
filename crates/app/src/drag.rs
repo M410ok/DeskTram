@@ -8,8 +8,8 @@ use windows::Win32::UI::Accessibility::HWINEVENTHOOK;
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_LBUTTON};
 use windows::Win32::UI::WindowsAndMessaging::{
     GetCursorPos, IsZoomed, KillTimer, PostMessageW, SendMessageTimeoutW, SetForegroundWindow,
-    SetTimer, SetWindowPos, ShowWindow, HTCAPTION, HWND_TOP, SMTO_ABORTIFHUNG, SWP_NOACTIVATE,
-    SWP_NOZORDER, SW_HIDE, WM_NCHITTEST,
+    SetTimer, SetWindowPos, HTCAPTION, HWND_TOP, SMTO_ABORTIFHUNG, SWP_NOACTIVATE, SWP_NOZORDER,
+    WM_NCHITTEST,
 };
 
 use crate::app::{
@@ -19,7 +19,7 @@ use crate::app::{
 use crate::hotkey::HOOK_HWND;
 use crate::log::log_line;
 use crate::nav::{end_nav, nav_tick};
-use crate::picker::{show_picker, PICKER};
+use crate::picker::{hide_picker, picker_hit, show_picker, PICKER};
 use crate::util::{ctrl_alt_down, cursor_position};
 use wd_core::locales::strings;
 pub(crate) unsafe extern "system" fn win_event_proc(
@@ -216,28 +216,6 @@ pub(crate) fn track_tick() {
             }
         }
     });
-}
-
-pub(crate) fn hide_picker() {
-    PICKER.with(|picker| picker.borrow_mut().visible = false);
-    STATE.with(|slot| {
-        if let Some(state) = slot.borrow().as_ref() {
-            unsafe {
-                let _ = ShowWindow(state.hwnd, SW_HIDE);
-            }
-        }
-    });
-}
-
-pub(crate) fn picker_hit(x: i32, y: i32) -> Option<u32> {
-    PICKER.with(|picker| {
-        picker
-            .borrow()
-            .cells
-            .iter()
-            .find(|cell| cell.contains(x, y))
-            .map(|cell| cell.index)
-    })
 }
 
 fn commit_picker(target: HWND, index: u32, follow: bool, start_rect: RECT) {

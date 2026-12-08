@@ -12,9 +12,8 @@ use crate::app::{
     NAV_ACTIVE, NAV_BUTTON_PREV, NAV_HWND, NAV_STARTED_MS, NAV_SUPPRESS, NAV_TIMEOUT_MS, STATE,
     TIMER_TRACK, TRACK_MS,
 };
-use crate::drag::{hide_picker, picker_hit};
 use crate::log::log_line;
-use crate::picker::{show_picker, PICKER};
+use crate::picker::{hide_picker, picker_hit, show_picker, PICKER};
 use crate::util::{left_button_down, now_ms};
 use wd_core::locales::Lang;
 pub(crate) fn start_nav(osd: HWND) {

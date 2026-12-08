@@ -21,10 +21,10 @@ use windows::Win32::UI::WindowsAndMessaging::{
     PostQuitMessage, RegisterClassW, RegisterWindowMessageW, SetForegroundWindow, SetTimer,
     SetWindowPos, SetWindowsHookExW, ShowWindow, TrackPopupMenu, TranslateMessage,
     UnhookWindowsHookEx, CS_HREDRAW, CS_VREDRAW, CW_USEDEFAULT, HHOOK, HWND_TOPMOST, MB_OK,
-    MF_CHECKED, MF_STRING, MSG, SWP_NOACTIVATE, SWP_SHOWWINDOW, SW_HIDE, SW_SHOWNOACTIVATE,
-    TPM_NONOTIFY, TPM_RETURNCMD, WH_KEYBOARD_LL, WM_APP, WM_DESTROY, WM_HOTKEY, WM_LBUTTONDBLCLK,
-    WM_LBUTTONUP, WM_PAINT, WM_RBUTTONUP, WM_SETTINGCHANGE, WM_TIMER, WNDCLASSW, WS_EX_NOACTIVATE,
-    WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
+    MB_RTLREADING, MF_CHECKED, MF_STRING, MSG, SWP_NOACTIVATE, SWP_SHOWWINDOW, SW_HIDE,
+    SW_SHOWNOACTIVATE, TPM_NONOTIFY, TPM_RETURNCMD, WH_KEYBOARD_LL, WM_APP, WM_DESTROY, WM_HOTKEY,
+    WM_LBUTTONDBLCLK, WM_LBUTTONUP, WM_PAINT, WM_RBUTTONUP, WM_SETTINGCHANGE, WM_TIMER, WNDCLASSW,
+    WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
 };
 
 use windows::Win32::UI::Accessibility::{SetWinEventHook, UnhookWinEvent, HWINEVENTHOOK};
@@ -32,7 +32,7 @@ use windows::Win32::UI::HiDpi::{
     SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
 };
 
-use crate::drag::{picker_hit, start_drag, track_tick, win_event_proc};
+use crate::drag::{start_drag, track_tick, win_event_proc};
 use crate::hotkey::{
     combo_mods, combo_name, keyboard_hook, probe_free, HOOK_HWND, HOTKEY_LEFT_ID, HOTKEY_MODS,
     HOTKEY_RIGHT_ID, NEXT_VK, PREV_VK,
@@ -40,13 +40,13 @@ use crate::hotkey::{
 use crate::log::{log_line, set_enabled};
 use crate::nav::{end_nav, start_nav};
 use crate::osd::paint;
-use crate::picker::{show_picker, PICKER};
+use crate::picker::{picker_hit, show_picker, PICKER};
 pub use crate::startup::set_startup;
 use crate::startup::{migrate_startup, refresh_startup_path};
 use crate::theme::{refresh_theme_icons, system_uses_light_theme, themed_icon};
 use crate::tray::{
-    add_tray_icon, current_strings, is_admin, remove_tray_icon, set_elevated_task, show_about,
-    show_menu,
+    add_tray_icon, current_strings, elevated_task_enabled, is_admin, remove_tray_icon,
+    set_elevated_task, show_about, show_menu, tune_elevated_task,
 };
 pub use crate::tray::{is_running, request_quit, show_message};
 use crate::util::{ctrl_alt_down, cursor_position, left_button_down, wide};
@@ -124,7 +124,6 @@ pub(crate) struct AppState {
     hook: Option<HHOOK>,
     winevent: Option<HWINEVENTHOOK>,
     pub(crate) drag: Option<DragState>,
-    hotkey_mods: u32,
 }
 
 pub(crate) struct DragState {
@@ -204,8 +203,12 @@ pub fn run() -> Result<(), String> {
         let text = strings(lang);
         let body = wide(&format!("{} (build {build})", text.unsupported_build));
         let title = wide(text.app_name);
+        let mut flags = MB_OK;
+        if lang == Lang::Ar {
+            flags |= MB_RTLREADING;
+        }
         unsafe {
-            let _ = MessageBoxW(None, PCWSTR(body.as_ptr()), PCWSTR(title.as_ptr()), MB_OK);
+            let _ = MessageBoxW(None, PCWSTR(body.as_ptr()), PCWSTR(title.as_ptr()), flags);
         }
         log_line(&format!("unsupported build {build}"));
         return Ok(());
@@ -215,6 +218,9 @@ pub fn run() -> Result<(), String> {
         if let Err(err) = set_elevated_task(true) {
             log_line(&format!("elevated startup task failed: {err}"));
         }
+    } else if is_admin() && elevated_task_enabled() {
+        // طبّق إعدادات البطارية/المهلة على مهمة قديمة أُنشئت قبل الإصلاح.
+        tune_elevated_task();
     }
     let desktop = open_desktops().map_err(|err| {
         log_line(&format!("virtual desktop service error: {err}"));
@@ -284,7 +290,6 @@ pub fn run() -> Result<(), String> {
             hook: None,
             winevent: None,
             drag: None,
-            hotkey_mods,
         })
     });
 
@@ -302,11 +307,11 @@ pub fn run() -> Result<(), String> {
     log_line(&format!(
         "hotkey {} free={}",
         combo_name(hotkey_mods),
-        probe_free(hwnd, hotkey_mods)
+        probe_free(hwnd, hotkey_mods, NEXT_VK.load(Ordering::SeqCst))
     ));
     if first_run {
         let text = strings(lang);
-        let status = if probe_free(hwnd, hotkey_mods) {
+        let status = if probe_free(hwnd, hotkey_mods, NEXT_VK.load(Ordering::SeqCst)) {
             text.hotkey_free
         } else {
             text.hotkey_reserved
@@ -791,7 +796,6 @@ fn apply_hotkey(osd: HWND, mods: u32) {
                         let _ = UnhookWindowsHookEx(hook);
                     }
                 }
-                state.hotkey_mods = mods;
                 let name = combo_name(mods);
                 state.config.hotkey.next = format!("{name}+Left");
                 state.config.hotkey.prev = format!("{name}+Right");
@@ -834,7 +838,6 @@ fn apply_hotkey(osd: HWND, mods: u32) {
     STATE.with(|slot| {
         let mut guard = slot.borrow_mut();
         let Some(state) = guard.as_mut() else { return };
-        state.hotkey_mods = mods;
         let name = combo_name(mods);
         state.config.hotkey.next = format!("{name}+Left");
         state.config.hotkey.prev = format!("{name}+Right");
@@ -872,7 +875,7 @@ pub(crate) fn show_hotkey_menu(hwnd: HWND) {
         for (id, name, mods) in presets {
             let status = if mods == current {
                 text.hotkey_current
-            } else if probe_free(hwnd, mods) {
+            } else if probe_free(hwnd, mods, 0x25) {
                 text.hotkey_free
             } else {
                 text.hotkey_reserved

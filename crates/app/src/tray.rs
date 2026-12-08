@@ -241,7 +241,19 @@ fn relocate_to_program_files() -> Result<(), String> {
         return Ok(());
     }
     std::fs::create_dir_all(&target_dir).map_err(|err| format!("create dir: {err}"))?;
-    std::fs::copy(&exe, &target).map_err(|err| format!("copy: {err}"))?;
+    // نسخ ذرّي: اكتب ملفًا مؤقتًا ثم استبدل الهدف.
+    let temp = target.with_extension("exe.new");
+    std::fs::copy(&exe, &temp).map_err(|err| format!("copy: {err}"))?;
+    let source_size = std::fs::metadata(&exe).map(|meta| meta.len()).unwrap_or(0);
+    let copied_size = std::fs::metadata(&temp).map(|meta| meta.len()).unwrap_or(0);
+    if source_size == 0 || source_size != copied_size {
+        let _ = std::fs::remove_file(&temp);
+        return Err("copy verification failed".to_string());
+    }
+    if target.exists() {
+        std::fs::remove_file(&target).map_err(|err| format!("replace: {err}"))?;
+    }
+    std::fs::rename(&temp, &target).map_err(|err| format!("rename: {err}"))?;
     std::process::Command::new(&target)
         .args(["--run", "--elevated-startup"])
         .spawn()
@@ -282,7 +294,7 @@ fn relaunch_elevated() {
 const TASK_NAME: &str = "DeskTram";
 
 /// هل يوجد تشغيل تلقائي بصلاحيات مسؤول (مهمة مجدولة)؟
-fn elevated_task_enabled() -> bool {
+pub(crate) fn elevated_task_enabled() -> bool {
     #[allow(unused_imports)]
     use std::os::windows::process::CommandExt;
     std::process::Command::new("schtasks")
@@ -296,7 +308,7 @@ fn elevated_task_enabled() -> bool {
 }
 
 /// يضبط المهمة: تعمل على البطارية، وبلا حد زمني.
-fn tune_elevated_task() {
+pub(crate) fn tune_elevated_task() {
     #[allow(unused_imports)]
     use std::os::windows::process::CommandExt;
     let script = "Get-ScheduledTask -TaskName 'DeskTram' | ForEach-Object { $_.Settings.DisallowStartIfOnBatteries=$false; $_.Settings.StopIfGoingOnBatteries=$false; $_.Settings.ExecutionTimeLimit='PT0S'; Set-ScheduledTask -TaskName 'DeskTram' -Settings $_.Settings | Out-Null }";

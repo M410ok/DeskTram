@@ -79,7 +79,8 @@ pub fn layout(count: u32, rtl: bool, screen: Screen, config: &OverlayConfig) -> 
     let count = count.max(1) as i32;
     let gap = theme::CELL_GAP;
     let available = screen.width - 64;
-    let floor = 64;
+    // الحد الأدنى صغير حتى تبقى كل الخلايا داخل الشاشة مهما زاد العدد.
+    let floor = 8;
     let max_width = ((available - (count - 1) * gap) / count).max(floor);
     let cell_width = config.cell_width.min(max_width).max(floor);
     let cell_height = config.cell_height;
@@ -161,6 +162,26 @@ mod tests {
         assert!(layout.cells[0].top >= 64);
     }
 
+    #[test]
+    fn uses_monitor_origin() {
+        let config = OverlayConfig::default();
+        let second = Screen {
+            x: 1920,
+            y: 0,
+            width: 1920,
+            height: 1080,
+        };
+        let layout = layout(2, false, second, &config);
+        assert!(layout.cells.iter().all(|cell| cell.left >= 1920));
+    }
+
+    #[test]
+    fn many_desktops_stay_on_screen() {
+        let config = OverlayConfig::default();
+        let layout = layout(40, false, screen(), &config);
+        assert!(layout.cells[39].right <= 1920);
+        assert!(layout.cells[0].left >= 0);
+    }
     #[test]
     fn many_desktops_fit_on_screen() {
         let config = OverlayConfig::default();

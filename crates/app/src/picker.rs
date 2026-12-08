@@ -9,7 +9,7 @@ use windows::Win32::Foundation::{HWND, RECT};
 use windows::Win32::Graphics::Gdi::UpdateWindow;
 use windows::Win32::UI::WindowsAndMessaging::{
     GetWindowRect, IsWindowVisible, KillTimer, SetWindowPos, ShowWindow, HWND_TOPMOST,
-    SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW, SW_SHOWNOACTIVATE,
+    SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW, SW_HIDE, SW_SHOWNOACTIVATE,
 };
 
 use crate::app::{DRAG_ACTIVE, SCALE, STATE, TIMER_OSD};
@@ -163,3 +163,25 @@ fn accent_color() -> u32 {
 }
 
 /* --------------------------- navigate mode (M2b) ------------------------- */
+
+pub(crate) fn hide_picker() {
+    PICKER.with(|picker| picker.borrow_mut().visible = false);
+    STATE.with(|slot| {
+        if let Some(state) = slot.borrow().as_ref() {
+            unsafe {
+                let _ = ShowWindow(state.hwnd, SW_HIDE);
+            }
+        }
+    });
+}
+
+pub(crate) fn picker_hit(x: i32, y: i32) -> Option<u32> {
+    PICKER.with(|picker| {
+        picker
+            .borrow()
+            .cells
+            .iter()
+            .find(|cell| cell.contains(x, y))
+            .map(|cell| cell.index)
+    })
+}
