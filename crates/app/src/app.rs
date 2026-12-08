@@ -1,7 +1,7 @@
 //! تطبيق الخلفية: نافذة لافتة + تراي + اختصار + بدء التشغيل.
 
 use std::cell::RefCell;
-use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicU64, Ordering};
 
 use windows::core::{w, PCWSTR};
 use windows::Win32::Foundation::{
@@ -24,9 +24,9 @@ use windows::Win32::UI::Shell::{
     NIM_DELETE, NOTIFYICONDATAW,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    AppendMenuW, CallNextHookEx, CheckMenuItem, CreatePopupMenu, CreateWindowExW, DefWindowProcW,
-    DestroyMenu, DestroyWindow, DispatchMessageW, FindWindowW, GetClientRect, GetCursorPos,
-    GetMessageW, GetWindowRect, IsWindowVisible, IsZoomed, KillTimer, MessageBoxW, PostMessageW,
+    AppendMenuW, CheckMenuItem, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu,
+    DestroyWindow, DispatchMessageW, FindWindowW, GetClientRect, GetCursorPos, GetMessageW,
+    GetWindowRect, IsWindowVisible, IsZoomed, KillTimer, MessageBoxW, PostMessageW,
     PostQuitMessage, RegisterClassW, RegisterWindowMessageW, SendMessageTimeoutW,
     SetForegroundWindow, SetTimer, SetWindowPos, SetWindowsHookExW, ShowWindow, TrackPopupMenu,
     TranslateMessage, UnhookWindowsHookEx, CS_HREDRAW, CS_VREDRAW, CW_USEDEFAULT, HHOOK, HTCAPTION,
@@ -44,21 +44,21 @@ use windows::Win32::UI::HiDpi::{
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::VK_LBUTTON;
 
+use crate::hotkey::{
+    combo_mods, combo_name, keyboard_hook, probe_free, HOOK_HWND, HOTKEY_LEFT_ID, HOTKEY_MODS,
+    HOTKEY_RIGHT_ID, NEXT_VK, PREV_VK,
+};
 use crate::log::{log_line, open_log_folder, set_enabled};
 pub use crate::startup::set_startup;
 use crate::startup::{
     disable_startup, enable_startup, is_startup_enabled, migrate_startup, refresh_startup_path,
 };
 use crate::theme::{refresh_theme_icons, system_uses_light_theme, themed_icon};
-use crate::util::{
-    copy_wide, ctrl_alt_down, cursor_position, left_button_down, mods_down, now_ms, wide,
-};
+use crate::util::{copy_wide, ctrl_alt_down, cursor_position, left_button_down, now_ms, wide};
 use wd_core::locales::{strings, Lang, Strings};
 use wd_core::{Config, VirtualDesktops};
 
 const WM_TRAY: u32 = WM_APP + 1;
-const HOTKEY_LEFT_ID: i32 = 1;
-const HOTKEY_RIGHT_ID: i32 = 2;
 const TIMER_OSD: usize = 1;
 const TIMER_TRACK: usize = 2;
 const TIMER_TRAY: usize = 3;
@@ -104,12 +104,8 @@ const OSD_HEIGHT: i32 = 124;
 /// نسخة معاينة (تبني باسم/قفل مختلف حتى تعمل بجانب الأصلية).
 const PREVIEW: bool = option_env!("DESKTRAM_PREVIEW").is_some();
 
-static HOOK_HWND: AtomicIsize = AtomicIsize::new(0);
 /// مفاتيح الاختصار (قابلة للتهيئة من config.hotkey.next/prev).
-static NEXT_VK: AtomicU32 = AtomicU32::new(0x25);
-static PREV_VK: AtomicU32 = AtomicU32::new(0x27);
 /// معدّلات اختصار النقل الحالية (MOD_*).
-static HOTKEY_MODS: AtomicIsize = AtomicIsize::new((MOD_WIN.0 | MOD_SHIFT.0) as isize);
 /// سحب نافذة جارٍ الآن.
 static DRAG_ACTIVE: AtomicBool = AtomicBool::new(false);
 /// شريط التنقّل (بدون سحب) مفتوح.
@@ -592,37 +588,6 @@ fn open_desktops() -> Result<VirtualDesktops, String> {
         }
     }
     Err(last_error)
-}
-
-unsafe extern "system" fn keyboard_hook(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
-    if code >= 0 {
-        let message = wparam.0 as u32;
-        let vk = *(lparam.0 as *const u32);
-        let next_vk = NEXT_VK.load(Ordering::SeqCst);
-        let prev_vk = PREV_VK.load(Ordering::SeqCst);
-        let is_arrow = vk == next_vk || vk == prev_vk;
-        if (message == 0x0100 || message == 0x0104)
-            && is_arrow
-            && mods_down(HOTKEY_MODS.load(Ordering::SeqCst) as u32)
-        {
-            let id = if vk == next_vk {
-                HOTKEY_LEFT_ID
-            } else {
-                HOTKEY_RIGHT_ID
-            };
-            let hwnd = HOOK_HWND.load(Ordering::SeqCst);
-            if hwnd != 0 {
-                let _ = PostMessageW(
-                    HWND(hwnd as *mut _),
-                    WM_HOTKEY,
-                    WPARAM(id as usize),
-                    LPARAM(0),
-                );
-            }
-            return LRESULT(1);
-        }
-    }
-    CallNextHookEx(None, code, wparam, lparam)
 }
 
 unsafe extern "system" fn wndproc(
@@ -1850,37 +1815,6 @@ fn nav_tick() {
 }
 
 /* ------------------------- hotkey configuration -------------------------- */
-
-fn combo_mods(text: &str) -> u32 {
-    wd_hooks::HotkeySpec::parse(text)
-        .map(|spec| spec.modifiers)
-        .unwrap_or(MOD_WIN.0 | MOD_SHIFT.0)
-}
-
-fn combo_name(mods: u32) -> &'static str {
-    if mods == MOD_WIN.0 | MOD_SHIFT.0 {
-        "Win+Shift"
-    } else if mods == MOD_CONTROL.0 | MOD_ALT.0 {
-        "Ctrl+Alt"
-    } else if mods == MOD_CONTROL.0 | MOD_SHIFT.0 {
-        "Ctrl+Shift"
-    } else {
-        "مخصص"
-    }
-}
-
-/// هل يمكن تسجيل هذا الاختصار الآن؟ (نحاول ثم نلغي)
-fn probe_free(hwnd: HWND, mods: u32) -> bool {
-    const PROBE_ID: i32 = 9100;
-    let ok = unsafe { RegisterHotKey(hwnd, PROBE_ID, HOT_KEY_MODIFIERS(mods), VK_LEFT.0 as u32) }
-        .is_ok();
-    if ok {
-        unsafe {
-            let _ = UnregisterHotKey(hwnd, PROBE_ID);
-        }
-    }
-    ok
-}
 
 fn ensure_hook(state: &mut AppState) {
     if state.hook.is_some() {

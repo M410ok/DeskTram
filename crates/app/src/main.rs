@@ -5,6 +5,7 @@
 
 mod app;
 mod cli;
+mod hotkey;
 mod log;
 mod monitor;
 mod startup;
