@@ -11,8 +11,8 @@ use windows::Win32::Foundation::{
 use windows::Win32::Graphics::Gdi::{
     BeginPaint, CreateFontW, CreateSolidBrush, DeleteObject, DrawTextW, EndPaint, FillRect,
     FrameRect, GetMonitorInfoW, InvalidateRect, MonitorFromPoint, MonitorFromWindow, SelectObject,
-    SetBkMode, SetTextColor, UpdateWindow, DT_CENTER, DT_SINGLELINE, DT_VCENTER, HGDIOBJ, HMONITOR,
-    MONITORINFO, MONITOR_DEFAULTTONEAREST, PAINTSTRUCT, TRANSPARENT,
+    SetBkMode, SetTextColor, UpdateWindow, DT_CALCRECT, DT_CENTER, DT_END_ELLIPSIS, DT_SINGLELINE,
+    DT_VCENTER, HGDIOBJ, HMONITOR, MONITORINFO, MONITOR_DEFAULTTONEAREST, PAINTSTRUCT, TRANSPARENT,
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Threading::CreateMutexW;
@@ -804,18 +804,63 @@ fn draw_centered(
     if text.is_empty() {
         return;
     }
-    let font = unsafe { CreateFontW(size, 0, 0, 0, 400, 0, 0, 0, 1, 0, 0, 5, 0, w!("Segoe UI")) };
+    let available = rect.right - rect.left;
+    // صغّر الخط حتى يتسع النص، ثم اقتطع بنقاط بدل القطع الأعمى.
+    let mut chosen = size;
+    let mut fits = false;
+    for candidate in [size, size * 4 / 5, size * 3 / 5, (size / 3).max(14)] {
+        if candidate <= 0 {
+            continue;
+        }
+        let font = unsafe {
+            CreateFontW(
+                candidate,
+                0,
+                0,
+                0,
+                400,
+                0,
+                0,
+                0,
+                1,
+                0,
+                0,
+                5,
+                0,
+                w!("Segoe UI"),
+            )
+        };
+        let old = unsafe { SelectObject(hdc, HGDIOBJ(font.0)) };
+        let mut probe = RECT {
+            left: 0,
+            top: 0,
+            right: 0,
+            bottom: 0,
+        };
+        let mut buffer: Vec<u16> = text.encode_utf16().collect();
+        unsafe {
+            DrawTextW(hdc, &mut buffer, &mut probe, DT_CALCRECT | DT_SINGLELINE);
+            SelectObject(hdc, old);
+            let _ = DeleteObject(HGDIOBJ(font.0));
+        }
+        if probe.right - probe.left <= available {
+            chosen = candidate;
+            fits = true;
+            break;
+        }
+    }
+
+    let font = unsafe { CreateFontW(chosen, 0, 0, 0, 400, 0, 0, 0, 1, 0, 0, 5, 0, w!("Segoe UI")) };
     let old = unsafe { SelectObject(hdc, HGDIOBJ(font.0)) };
     unsafe {
         SetBkMode(hdc, TRANSPARENT);
         SetTextColor(hdc, COLORREF(color));
         let mut wide_text: Vec<u16> = text.encode_utf16().collect();
-        DrawTextW(
-            hdc,
-            &mut wide_text,
-            rect,
-            DT_CENTER | DT_VCENTER | DT_SINGLELINE,
-        );
+        let mut format = DT_CENTER | DT_VCENTER | DT_SINGLELINE;
+        if !fits {
+            format |= DT_END_ELLIPSIS;
+        }
+        DrawTextW(hdc, &mut wide_text, rect, format);
         SelectObject(hdc, old);
         let _ = DeleteObject(HGDIOBJ(font.0));
     }

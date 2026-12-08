@@ -217,7 +217,14 @@ impl VirtualDesktops {
                     return Err(err);
                 }
             };
-            let count = object_array_count(array)?;
+            let count = match object_array_count(array) {
+                Ok(count) => count,
+                Err(err) => {
+                    release(current);
+                    release(array);
+                    return Err(err);
+                }
+            };
             let iid = guid(self.profile.iid_desktop);
             let mut found = None;
             for index in 0..count {
@@ -254,7 +261,14 @@ impl VirtualDesktops {
                 }
             };
 
-            let count = object_array_count(array)?;
+            let count = match object_array_count(array) {
+                Ok(count) => count,
+                Err(err) => {
+                    release(view);
+                    release(array);
+                    return Err(err);
+                }
+            };
             if index >= count {
                 release(view);
                 release(array);
@@ -281,7 +295,13 @@ impl VirtualDesktops {
     pub fn switch_to(&self, index: u32) -> Result<(), CoreError> {
         unsafe {
             let array = self.desktops_array()?;
-            let count = object_array_count(array)?;
+            let count = match object_array_count(array) {
+                Ok(count) => count,
+                Err(err) => {
+                    release(array);
+                    return Err(err);
+                }
+            };
             if index >= count {
                 release(array);
                 return Err(CoreError::IndexOutOfRange { index, count });
