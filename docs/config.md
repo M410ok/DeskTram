@@ -56,7 +56,7 @@
 - المعدّلات: `Win`, `Ctrl`, `Alt`, `Shift`
 - المفاتيح: `A`–`Z`, `0`–`9`, `Left`, `Right`, `Up`, `Down`, `F1`–`F24`, `Space`, `Tab`
 
-أمثلة: `Win+Shift+Left`, `Ctrl+Alt+1`, `Win+Alt+Right`.
+أمثلة: `Win+Shift+Left`, `Ctrl+Alt+1`, `Ctrl+Alt+Right`.
 
 قواعد:
 - يجب أن يحتوي مفتاحًا واحدًا على الأقل ومعدّلًا واحدًا على الأقل.

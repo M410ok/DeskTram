@@ -10,7 +10,7 @@ use crate::theme;
 pub enum OverlayMode {
     /// حافة علوية + ثبات (افتراضي).
     Edge,
-    /// Win+Alt أثناء السحب.
+    /// Ctrl+Alt أثناء السحب.
     Modifier,
     /// الاثنان.
     Both,

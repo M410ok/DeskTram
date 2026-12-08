@@ -10,7 +10,7 @@ where virtual desktops replace a second screen.
 ![DeskTram](docs/banner.png)
 
 [![Platform](https://img.shields.io/badge/Windows-10%20%7C%2011-0078D6?logo=windows&logoColor=white)](#requirements)
-[![Rust](https://img.shields.io/badge/Rust-1.100%2B-orange?logo=rust&logoColor=white)](#build-from-source)
+[![Rust](https://img.shields.io/badge/Rust-1.80%2B-orange?logo=rust&logoColor=white)](#build-from-source)
 [![License](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 [![Release](https://img.shields.io/github/v/release/M410ok/DeskTram?color=0b7bd6)](https://github.com/M410ok/DeskTram/releases/latest)
 
@@ -100,7 +100,7 @@ cargo test
 cargo clippy --all-targets -- -D warnings
 ```
 
-Requirements: Rust 1.100+ (MSVC toolchain) and the Windows SDK (for `rc.exe`, which
+Requirements: Rust 1.80+ (MSVC toolchain) and the Windows SDK (for `rc.exe`, which
 embeds the icon and version info).
 
 ```text

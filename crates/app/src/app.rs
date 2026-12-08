@@ -10,8 +10,9 @@ use windows::Win32::Foundation::{
 };
 use windows::Win32::Graphics::Gdi::{
     BeginPaint, CreateFontW, CreateSolidBrush, DeleteObject, DrawTextW, EndPaint, FillRect,
-    FrameRect, InvalidateRect, SelectObject, SetBkMode, SetTextColor, UpdateWindow, DT_CENTER,
-    DT_SINGLELINE, DT_VCENTER, HGDIOBJ, PAINTSTRUCT, TRANSPARENT,
+    FrameRect, GetMonitorInfoW, InvalidateRect, MonitorFromPoint, MonitorFromWindow, SelectObject,
+    SetBkMode, SetTextColor, UpdateWindow, DT_CENTER, DT_SINGLELINE, DT_VCENTER, HGDIOBJ, HMONITOR,
+    MONITORINFO, MONITOR_DEFAULTTONEAREST, PAINTSTRUCT, TRANSPARENT,
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Threading::CreateMutexW;
@@ -26,22 +27,23 @@ use windows::Win32::UI::Shell::{
 use windows::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CallNextHookEx, CheckMenuItem, CreatePopupMenu, CreateWindowExW, DefWindowProcW,
     DestroyMenu, DestroyWindow, DispatchMessageW, FindWindowW, GetClientRect, GetCursorPos,
-    GetMessageW, GetSystemMetrics, GetWindowRect, IsWindowVisible, IsZoomed, KillTimer, LoadIconW,
-    MessageBoxW, PostMessageW, PostQuitMessage, RegisterClassW, RegisterWindowMessageW,
-    SendMessageTimeoutW, SetForegroundWindow, SetTimer, SetWindowPos, SetWindowsHookExW,
-    ShowWindow, TrackPopupMenu, TranslateMessage, UnhookWindowsHookEx, CS_HREDRAW, CS_VREDRAW,
-    CW_USEDEFAULT, HHOOK, HICON, HTCAPTION, HWND_TOP, HWND_TOPMOST, IDYES, MB_ICONINFORMATION,
-    MB_ICONWARNING, MB_OK, MB_RTLREADING, MB_YESNO, MF_CHECKED, MF_GRAYED, MF_STRING, MSG,
-    SMTO_ABORTIFHUNG, SM_CXSCREEN, SM_CYSCREEN, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
-    SWP_NOZORDER, SWP_SHOWWINDOW, SW_HIDE, SW_SHOWNOACTIVATE, SW_SHOWNORMAL, TPM_NONOTIFY,
-    TPM_RETURNCMD, WH_KEYBOARD_LL, WM_APP, WM_CLOSE, WM_DESTROY, WM_HOTKEY, WM_LBUTTONDBLCLK,
-    WM_LBUTTONUP, WM_NCHITTEST, WM_PAINT, WM_RBUTTONUP, WM_SETTINGCHANGE, WM_TIMER, WNDCLASSW,
-    WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
+    GetForegroundWindow, GetMessageW, GetSystemMetrics, GetWindowRect, IsWindowVisible, IsZoomed,
+    KillTimer, LoadIconW, MessageBoxW, PostMessageW, PostQuitMessage, RegisterClassW,
+    RegisterWindowMessageW, SendMessageTimeoutW, SetForegroundWindow, SetTimer, SetWindowPos,
+    SetWindowsHookExW, ShowWindow, TrackPopupMenu, TranslateMessage, UnhookWindowsHookEx,
+    CS_HREDRAW, CS_VREDRAW, CW_USEDEFAULT, HHOOK, HICON, HTCAPTION, HWND_TOP, HWND_TOPMOST, IDYES,
+    MB_ICONINFORMATION, MB_ICONWARNING, MB_OK, MB_RTLREADING, MB_YESNO, MF_CHECKED, MF_GRAYED,
+    MF_STRING, MSG, SMTO_ABORTIFHUNG, SM_CXSCREEN, SM_CYSCREEN, SWP_NOACTIVATE, SWP_NOMOVE,
+    SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW, SW_HIDE, SW_SHOWNOACTIVATE, SW_SHOWNORMAL,
+    TPM_NONOTIFY, TPM_RETURNCMD, WH_KEYBOARD_LL, WM_APP, WM_CLOSE, WM_DESTROY, WM_HOTKEY,
+    WM_LBUTTONDBLCLK, WM_LBUTTONUP, WM_NCHITTEST, WM_PAINT, WM_RBUTTONUP, WM_SETTINGCHANGE,
+    WM_TIMER, WNDCLASSW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
 };
 
 use windows::Win32::UI::Accessibility::{SetWinEventHook, UnhookWinEvent, HWINEVENTHOOK};
 use windows::Win32::UI::HiDpi::{
-    GetDpiForSystem, SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
+    GetDpiForMonitor, SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
+    MDT_EFFECTIVE_DPI,
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::{VK_LBUTTON, VK_MENU};
 
@@ -79,6 +81,11 @@ const NAV_TIMEOUT_MS: u64 = 8000;
 const EDGE_HOVER_PX: i32 = 3;
 /// مدة الثبات على الحافة قبل الفتح.
 const EDGE_NAV_DWELL_MS: u32 = 650;
+
+thread_local! {
+    /// نسبة DPI للشاشة الحالية (100 = 96dpi).
+    static SCALE: std::cell::Cell<i32> = const { std::cell::Cell::new(100) };
+}
 
 const CMD_STARTUP: usize = 100;
 const CMD_LOGS: usize = 103;
@@ -240,7 +247,16 @@ pub fn run() -> Result<(), String> {
         return Ok(());
     }
 
-    let desktop = open_desktops()?;
+    let desktop = open_desktops().map_err(|err| {
+        log_line(&format!("virtual desktop service error: {err}"));
+        strings(lang).service_error.to_string()
+    })?;
+
+    if std::env::args().any(|arg| arg == "--elevated-startup") && is_admin() {
+        if let Err(err) = set_elevated_task(true) {
+            log_line(&format!("elevated startup task failed: {err}"));
+        }
+    }
 
     let instance = unsafe { GetModuleHandleW(None) }.map_err(|err| err.to_string())?;
 
@@ -752,20 +768,34 @@ fn paint(hwnd: HWND) {
 
     let (title, subtitle) = OSD_TEXT.with(|text| text.borrow().clone());
 
+    let percent = SCALE.with(|scale| scale.get());
+    let margin = 12 * percent / 100;
     let mut title_rect = RECT {
-        left: 12,
-        top: 18,
-        right: OSD_WIDTH - 12,
-        bottom: 78,
+        left: margin,
+        top: 18 * percent / 100,
+        right: client.right - margin,
+        bottom: 78 * percent / 100,
     };
-    draw_centered(hdc, &mut title_rect, &title, 26, 0x00FF_FFFF);
+    draw_centered(
+        hdc,
+        &mut title_rect,
+        &title,
+        26 * percent / 100,
+        0x00FF_FFFF,
+    );
     let mut subtitle_rect = RECT {
-        left: 12,
-        top: 78,
-        right: OSD_WIDTH - 12,
-        bottom: 110,
+        left: margin,
+        top: 78 * percent / 100,
+        right: client.right - margin,
+        bottom: 110 * percent / 100,
     };
-    draw_centered(hdc, &mut subtitle_rect, &subtitle, 13, 0x00B0_B0B0);
+    draw_centered(
+        hdc,
+        &mut subtitle_rect,
+        &subtitle,
+        13 * percent / 100,
+        0x00B0_B0B0,
+    );
 
     unsafe {
         let _ = EndPaint(hwnd, &paint_struct);
@@ -957,8 +987,8 @@ fn show_menu(hwnd: HWND) {
                         flags,
                     );
                     if answer == IDYES {
-                        if let Err(err) = set_elevated_task(true) {
-                            log_line(&format!("task create failed: {err}"));
+                        if let Err(err) = relocate_to_program_files() {
+                            log_line(&format!("relocate failed: {err}"));
                             show_message(text.task_failed);
                         }
                     }
@@ -1029,6 +1059,26 @@ pub fn is_running() -> bool {
 }
 
 /// يطلب من النسخة العاملة الخروج.
+/// ينقل التطبيق إلى Program Files ويعيد تشغيله من هناك كمسؤول.
+fn relocate_to_program_files() -> Result<(), String> {
+    let program_files =
+        std::env::var_os("ProgramFiles").ok_or_else(|| "ProgramFiles is not set".to_string())?;
+    let target_dir = std::path::PathBuf::from(program_files).join("DeskTram");
+    let exe = std::env::current_exe().map_err(|err| err.to_string())?;
+    let target = target_dir.join("DeskTram.exe");
+    if exe == target {
+        return Ok(());
+    }
+    std::fs::create_dir_all(&target_dir).map_err(|err| format!("create dir: {err}"))?;
+    std::fs::copy(&exe, &target).map_err(|err| format!("copy: {err}"))?;
+    std::process::Command::new(&target)
+        .args(["--run", "--elevated-startup"])
+        .spawn()
+        .map_err(|err| format!("launch: {err}"))?;
+    log_line(&format!("relocated to {}", target.display()));
+    let _ = request_quit();
+    Ok(())
+}
 /// هل تعمل الأداة بصلاحيات مسؤول؟
 fn is_admin() -> bool {
     unsafe { IsUserAnAdmin().as_bool() }
@@ -1178,6 +1228,53 @@ fn request_move(direction: i32) {
     });
 }
 
+/// شاشة المؤشر الحالي وDPI الخاص بها.
+fn monitor_at_cursor() -> (wd_ui::overlay::Screen, u32) {
+    let (x, y) = cursor_position();
+    let monitor = unsafe { MonitorFromPoint(POINT { x, y }, MONITOR_DEFAULTTONEAREST) };
+    monitor_screen(monitor)
+}
+
+/// شاشة النافذة الأمامية وDPI الخاص بها.
+fn monitor_of_foreground() -> (wd_ui::overlay::Screen, u32) {
+    let hwnd = unsafe { GetForegroundWindow() };
+    let monitor = unsafe { MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST) };
+    monitor_screen(monitor)
+}
+
+fn monitor_screen(monitor: HMONITOR) -> (wd_ui::overlay::Screen, u32) {
+    let mut info = MONITORINFO {
+        cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+        ..Default::default()
+    };
+    let mut dpi = 96u32;
+    unsafe {
+        let _ = GetMonitorInfoW(monitor, &mut info);
+        let mut dpi_y = 96u32;
+        let _ = GetDpiForMonitor(monitor, MDT_EFFECTIVE_DPI, &mut dpi, &mut dpi_y);
+    }
+    let rect = info.rcMonitor;
+    if rect.right <= rect.left || rect.bottom <= rect.top {
+        return (
+            wd_ui::overlay::Screen {
+                x: 0,
+                y: 0,
+                width: unsafe { GetSystemMetrics(SM_CXSCREEN) },
+                height: unsafe { GetSystemMetrics(SM_CYSCREEN) },
+            },
+            96,
+        );
+    }
+    (
+        wd_ui::overlay::Screen {
+            x: rect.left,
+            y: rect.top,
+            width: rect.right - rect.left,
+            height: rect.bottom - rect.top,
+        },
+        dpi.max(96),
+    )
+}
 fn show_osd(state: &mut AppState, title: &str, subtitle: &str) {
     if !state.config.osd.enabled {
         return;
@@ -1185,10 +1282,13 @@ fn show_osd(state: &mut AppState, title: &str, subtitle: &str) {
     PICKER.with(|picker| picker.borrow_mut().visible = false);
     OSD_TEXT.with(|text| *text.borrow_mut() = (title.to_string(), subtitle.to_string()));
 
-    let screen_width = unsafe { GetSystemMetrics(SM_CXSCREEN) };
-    let screen_height = unsafe { GetSystemMetrics(SM_CYSCREEN) };
-    let x = (screen_width - OSD_WIDTH) / 2;
-    let y = screen_height - OSD_HEIGHT - 120;
+    let (screen, dpi) = monitor_of_foreground();
+    let percent = dpi as i32 * 100 / 96;
+    SCALE.with(|scale| scale.set(percent));
+    let width = OSD_WIDTH * percent / 100;
+    let height = OSD_HEIGHT * percent / 100;
+    let x = screen.x + (screen.width - width) / 2;
+    let y = screen.y + screen.height - height - 120 * percent / 100;
 
     unsafe {
         let _ = SetWindowPos(
@@ -1196,8 +1296,8 @@ fn show_osd(state: &mut AppState, title: &str, subtitle: &str) {
             HWND_TOPMOST,
             x,
             y,
-            OSD_WIDTH,
-            OSD_HEIGHT,
+            width,
+            height,
             SWP_NOACTIVATE | SWP_SHOWWINDOW,
         );
         let _ = ShowWindow(state.hwnd, SW_SHOWNOACTIVATE);
@@ -1437,6 +1537,7 @@ fn ctrl_and_alt_down() -> bool {
 
 fn show_picker(osd: HWND, _target: HWND, lang: Lang, overlay: &wd_core::config::OverlayConfig) {
     log_line("show_picker entered");
+    let (screen, dpi) = monitor_at_cursor();
     let (count, current) = STATE.with(|slot| match slot.borrow().as_ref() {
         Some(state) => (
             state.desktop.count().unwrap_or(1),
@@ -1444,13 +1545,8 @@ fn show_picker(osd: HWND, _target: HWND, lang: Lang, overlay: &wd_core::config::
         ),
         None => (1, None),
     });
-    let screen = wd_ui::overlay::Screen {
-        x: 0,
-        y: 0,
-        width: unsafe { GetSystemMetrics(SM_CXSCREEN) },
-        height: unsafe { GetSystemMetrics(SM_CYSCREEN) },
-    };
-    let percent = (unsafe { GetDpiForSystem() } as i32).max(96) * 100 / 96;
+    let percent = dpi as i32 * 100 / 96;
+    SCALE.with(|scale| scale.set(percent));
     let mut scaled = overlay.clone();
     scaled.cell_width = overlay.cell_width * percent / 100;
     scaled.cell_height = overlay.cell_height * percent / 100;
@@ -1577,6 +1673,7 @@ fn commit_picker(target: HWND, index: u32, follow: bool, start_rect: RECT) {
 }
 
 fn paint_picker(hdc: windows::Win32::Graphics::Gdi::HDC, client: &RECT) {
+    let percent = SCALE.with(|scale| scale.get());
     let (cells, hover, current, names, left, top, accent) = PICKER.with(|picker| {
         let view = picker.borrow();
         (
@@ -1632,7 +1729,7 @@ fn paint_picker(hdc: windows::Win32::Graphics::Gdi::HDC, client: &RECT) {
             }
         }
         let label = names.get(cell.index as usize).cloned().unwrap_or_default();
-        draw_centered(hdc, &mut rect, &label, 15, 0x00FF_FFFF);
+        draw_centered(hdc, &mut rect, &label, 15 * percent / 100, 0x00FF_FFFF);
     }
 
     // ترويسة: الوضع + الهدف
@@ -1651,7 +1748,13 @@ fn paint_picker(hdc: windows::Win32::Graphics::Gdi::HDC, client: &RECT) {
                 right: client.right - 12,
                 bottom: first.top - top - 6,
             };
-            draw_centered(hdc, &mut area, &header_text, 13, 0x00B0_B0B0);
+            draw_centered(
+                hdc,
+                &mut area,
+                &header_text,
+                13 * percent / 100,
+                0x00B0_B0B0,
+            );
         }
     }
 }
