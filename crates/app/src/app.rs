@@ -155,6 +155,8 @@ struct PickerView {
     cells: Vec<wd_ui::CellRect>,
     hover: Option<u32>,
     current: Option<u32>,
+    mon_x: i32,
+    mon_y: i32,
     header_base: String,
     names: Vec<String>,
     accent: u32,
@@ -169,6 +171,8 @@ impl PickerView {
             cells: Vec::new(),
             hover: None,
             current: None,
+            mon_x: 0,
+            mon_y: 0,
             header_base: String::new(),
             names: Vec::new(),
             accent: 0x00EB_6F2F,
@@ -1497,6 +1501,18 @@ fn track_tick() {
         now_shown = true;
     }
 
+    if now_shown {
+        // إذا انتقل السحب إلى شاشة أخرى، أعد تثبيت الشريط عليها.
+        let (screen, _) = monitor_at_cursor();
+        let stale = PICKER.with(|picker| {
+            let view = picker.borrow();
+            view.mon_x != screen.x || view.mon_y != screen.y
+        });
+        if stale {
+            show_picker(osd, target, lang, &overlay);
+        }
+    }
+
     let new_hover = if now_shown {
         picker_hit(point.x, point.y)
     } else {
@@ -1552,6 +1568,8 @@ fn show_picker(osd: HWND, _target: HWND, lang: Lang, overlay: &wd_core::config::
         view.cells = layout.cells.clone();
         view.hover = None;
         view.current = current;
+        view.mon_x = screen.x;
+        view.mon_y = screen.y;
         view.header_base = if DRAG_ACTIVE.load(Ordering::SeqCst) {
             format!("{} {}", text.mode_move, wd_core::window::app_name(_target))
         } else {

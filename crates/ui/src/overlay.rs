@@ -79,8 +79,9 @@ pub fn layout(count: u32, rtl: bool, screen: Screen, config: &OverlayConfig) -> 
     let count = count.max(1) as i32;
     let gap = theme::CELL_GAP;
     let available = screen.width - 64;
-    let max_width = ((available - (count - 1) * gap) / count).max(theme::MIN_CELL_W);
-    let cell_width = config.cell_width.min(max_width).max(theme::MIN_CELL_W);
+    let floor = 64;
+    let max_width = ((available - (count - 1) * gap) / count).max(floor);
+    let cell_width = config.cell_width.min(max_width).max(floor);
     let cell_height = config.cell_height;
 
     let total_width = count * cell_width + (count - 1) * gap;

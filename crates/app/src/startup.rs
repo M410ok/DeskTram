@@ -37,24 +37,27 @@ pub(crate) fn migrate_startup() {
         return;
     }
 
-    let mut key = HKEY::default();
-    let status = unsafe {
-        RegOpenKeyExW(
-            HKEY_CURRENT_USER,
-            startup_key_path(),
-            0,
-            KEY_SET_VALUE,
-            &mut key,
-        )
-    };
-    if status.0 == 0 {
-        unsafe {
-            let _ = RegDeleteValueW(key, legacy_startup_value_name());
-            let _ = RegCloseKey(key);
+    match enable_startup() {
+        Ok(()) => {
+            let mut key = HKEY::default();
+            let status = unsafe {
+                RegOpenKeyExW(
+                    HKEY_CURRENT_USER,
+                    startup_key_path(),
+                    0,
+                    KEY_SET_VALUE,
+                    &mut key,
+                )
+            };
+            if status.0 == 0 {
+                unsafe {
+                    let _ = RegDeleteValueW(key, legacy_startup_value_name());
+                    let _ = RegCloseKey(key);
+                }
+            }
+            log_line("migrated autostart from WinDesktop2 to DeskTram");
         }
-    }
-    if enable_startup().is_ok() {
-        log_line("migrated autostart from WinDesktop2 to DeskTram");
+        Err(err) => log_line(&format!("startup migration failed: {err}")),
     }
 }
 

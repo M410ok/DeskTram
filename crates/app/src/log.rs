@@ -20,6 +20,9 @@ pub(crate) fn log_path() -> std::path::PathBuf {
 
 /// إضافة سطر إلى السجل مع وقت يونكس، مع تدوير عند 1MB.
 pub(crate) fn log_line(message: &str) {
+    if !ENABLED.load(Ordering::Relaxed) {
+        return;
+    }
     let path = log_path();
     if let Some(dir) = path.parent() {
         let _ = std::fs::create_dir_all(dir);
