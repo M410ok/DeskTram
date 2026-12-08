@@ -9,7 +9,8 @@ use windows::Win32::Graphics::Gdi::{
 };
 use windows::Win32::UI::WindowsAndMessaging::GetClientRect;
 
-use crate::app::{OSD_TEXT, PICKER, SCALE};
+use crate::app::{OSD_TEXT, SCALE};
+use crate::picker::PICKER;
 
 /// يرسم نافذة اللافتة أو الشريط حسب الحالة.
 pub(crate) fn paint(hwnd: HWND) {

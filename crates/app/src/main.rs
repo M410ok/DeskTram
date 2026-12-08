@@ -9,6 +9,7 @@ mod hotkey;
 mod log;
 mod monitor;
 mod osd;
+mod picker;
 mod startup;
 mod theme;
 mod util;

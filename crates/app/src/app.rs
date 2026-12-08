@@ -21,17 +21,17 @@ use windows::Win32::UI::Shell::{
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CheckMenuItem, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu,
-    DestroyWindow, DispatchMessageW, FindWindowW, GetCursorPos, GetMessageW, GetWindowRect,
-    IsWindowVisible, IsZoomed, KillTimer, MessageBoxW, PostMessageW, PostQuitMessage,
-    RegisterClassW, RegisterWindowMessageW, SendMessageTimeoutW, SetForegroundWindow, SetTimer,
-    SetWindowPos, SetWindowsHookExW, ShowWindow, TrackPopupMenu, TranslateMessage,
-    UnhookWindowsHookEx, CS_HREDRAW, CS_VREDRAW, CW_USEDEFAULT, HHOOK, HTCAPTION, HWND_TOP,
-    HWND_TOPMOST, IDYES, MB_ICONINFORMATION, MB_ICONWARNING, MB_OK, MB_RTLREADING, MB_YESNO,
-    MF_CHECKED, MF_GRAYED, MF_STRING, MSG, SMTO_ABORTIFHUNG, SWP_NOACTIVATE, SWP_NOMOVE,
-    SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW, SW_HIDE, SW_SHOWNOACTIVATE, SW_SHOWNORMAL,
-    TPM_NONOTIFY, TPM_RETURNCMD, WH_KEYBOARD_LL, WM_APP, WM_CLOSE, WM_DESTROY, WM_HOTKEY,
-    WM_LBUTTONDBLCLK, WM_LBUTTONUP, WM_NCHITTEST, WM_PAINT, WM_RBUTTONUP, WM_SETTINGCHANGE,
-    WM_TIMER, WNDCLASSW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
+    DestroyWindow, DispatchMessageW, FindWindowW, GetCursorPos, GetMessageW, IsZoomed, KillTimer,
+    MessageBoxW, PostMessageW, PostQuitMessage, RegisterClassW, RegisterWindowMessageW,
+    SendMessageTimeoutW, SetForegroundWindow, SetTimer, SetWindowPos, SetWindowsHookExW,
+    ShowWindow, TrackPopupMenu, TranslateMessage, UnhookWindowsHookEx, CS_HREDRAW, CS_VREDRAW,
+    CW_USEDEFAULT, HHOOK, HTCAPTION, HWND_TOP, HWND_TOPMOST, IDYES, MB_ICONINFORMATION,
+    MB_ICONWARNING, MB_OK, MB_RTLREADING, MB_YESNO, MF_CHECKED, MF_GRAYED, MF_STRING, MSG,
+    SMTO_ABORTIFHUNG, SWP_NOACTIVATE, SWP_NOZORDER, SWP_SHOWWINDOW, SW_HIDE, SW_SHOWNOACTIVATE,
+    SW_SHOWNORMAL, TPM_NONOTIFY, TPM_RETURNCMD, WH_KEYBOARD_LL, WM_APP, WM_CLOSE, WM_DESTROY,
+    WM_HOTKEY, WM_LBUTTONDBLCLK, WM_LBUTTONUP, WM_NCHITTEST, WM_PAINT, WM_RBUTTONUP,
+    WM_SETTINGCHANGE, WM_TIMER, WNDCLASSW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
+    WS_POPUP,
 };
 
 use windows::Win32::UI::Accessibility::{SetWinEventHook, UnhookWinEvent, HWINEVENTHOOK};
@@ -46,6 +46,7 @@ use crate::hotkey::{
 };
 use crate::log::{log_line, open_log_folder, set_enabled};
 use crate::osd::paint;
+use crate::picker::{show_picker, PICKER};
 pub use crate::startup::set_startup;
 use crate::startup::{
     disable_startup, enable_startup, is_startup_enabled, migrate_startup, refresh_startup_path,
@@ -56,7 +57,7 @@ use wd_core::locales::{strings, Lang, Strings};
 use wd_core::{Config, VirtualDesktops};
 
 const WM_TRAY: u32 = WM_APP + 1;
-const TIMER_OSD: usize = 1;
+pub(crate) const TIMER_OSD: usize = 1;
 const TIMER_TRACK: usize = 2;
 const TIMER_TRAY: usize = 3;
 
@@ -104,7 +105,7 @@ const PREVIEW: bool = option_env!("DESKTRAM_PREVIEW").is_some();
 /// مفاتيح الاختصار (قابلة للتهيئة من config.hotkey.next/prev).
 /// معدّلات اختصار النقل الحالية (MOD_*).
 /// سحب نافذة جارٍ الآن.
-static DRAG_ACTIVE: AtomicBool = AtomicBool::new(false);
+pub(crate) static DRAG_ACTIVE: AtomicBool = AtomicBool::new(false);
 /// شريط التنقّل (بدون سحب) مفتوح.
 static NAV_ACTIVE: AtomicBool = AtomicBool::new(false);
 static NAV_HWND: AtomicIsize = AtomicIsize::new(0);
@@ -117,12 +118,12 @@ static NAV_SUPPRESS: AtomicBool = AtomicBool::new(false);
 /// هل فتح الشريط بتمرير الماوس على الحافة مفعّل؟
 static EDGE_NAV: AtomicBool = AtomicBool::new(true);
 
-struct AppState {
-    desktop: VirtualDesktops,
-    config: Config,
-    lang: Lang,
-    reversed: bool,
-    hwnd: HWND,
+pub(crate) struct AppState {
+    pub(crate) desktop: VirtualDesktops,
+    pub(crate) config: Config,
+    pub(crate) lang: Lang,
+    pub(crate) reversed: bool,
+    pub(crate) hwnd: HWND,
     hook: Option<HHOOK>,
     winevent: Option<HWINEVENTHOOK>,
     drag: Option<DragState>,
@@ -138,44 +139,9 @@ struct DragState {
 }
 
 thread_local! {
-    static STATE: RefCell<Option<AppState>> = const { RefCell::new(None) };
+    pub(crate) static STATE: RefCell<Option<AppState>> = const { RefCell::new(None) };
     /// نص اللافتة منفصل عن الحالة حتى لا يتعارض الرسم مع أي استعارة قائمة.
     pub(crate) static OSD_TEXT: RefCell<(String, String)> = const { RefCell::new((String::new(), String::new())) };
-    /// Ø¨ÙŠØ§Ù†Ø§Øª Ø§Ù„Ø´Ø±ÙŠØ· Ø§Ù„Ù…Ø±Ø³ÙˆÙ…ØŒ Ù…Ù†ÙØµÙ„Ø© Ø¹Ù† Ø§Ù„Ø­Ø§Ù„Ø© Ù…Ø«Ù„ Ù†Øµ Ø§Ù„Ù„Ø§ÙØªØ©.
-    pub(crate) static PICKER: RefCell<PickerView> = const { RefCell::new(PickerView::new()) };
-}
-
-#[derive(Clone, Default)]
-pub(crate) struct PickerView {
-    pub(crate) visible: bool,
-    pub(crate) cells: Vec<wd_ui::CellRect>,
-    pub(crate) hover: Option<u32>,
-    pub(crate) current: Option<u32>,
-    pub(crate) mon_x: i32,
-    pub(crate) mon_y: i32,
-    pub(crate) header_base: String,
-    pub(crate) names: Vec<String>,
-    pub(crate) accent: u32,
-    pub(crate) strip_left: i32,
-    pub(crate) strip_top: i32,
-}
-
-impl PickerView {
-    const fn new() -> Self {
-        Self {
-            visible: false,
-            cells: Vec::new(),
-            hover: None,
-            current: None,
-            mon_x: 0,
-            mon_y: 0,
-            header_base: String::new(),
-            names: Vec::new(),
-            accent: 0x00EB_6F2F,
-            strip_left: 0,
-            strip_top: 0,
-        }
-    }
 }
 
 pub fn run() -> Result<(), String> {
@@ -1329,88 +1295,7 @@ fn track_tick() {
     });
 }
 
-fn show_picker(osd: HWND, _target: HWND, lang: Lang, overlay: &wd_core::config::OverlayConfig) {
-    log_line("show_picker entered");
-    let (screen, dpi) = crate::monitor::at_cursor();
-    let (count, current) = STATE.with(|slot| match slot.borrow().as_ref() {
-        Some(state) => (
-            state.desktop.count().unwrap_or(1),
-            state.desktop.current_index().ok(),
-        ),
-        None => (1, None),
-    });
-    let percent = dpi as i32 * 100 / 96;
-    SCALE.with(|scale| scale.set(percent));
-    let mut scaled = overlay.clone();
-    scaled.cell_width = overlay.cell_width * percent / 100;
-    scaled.cell_height = overlay.cell_height * percent / 100;
-    scaled.top_offset_px = overlay.top_offset_px * percent / 100;
-    log_line(&format!("picker count={count} current={current:?}"));
-    let layout = wd_ui::layout(count, lang == Lang::Ar, screen, &scaled);
-    let text = strings(lang);
-    let names: Vec<String> = (0..count)
-        .map(|index| format!("{} {}", text.desktop_word, index + 1))
-        .collect();
-
-    PICKER.with(|picker| {
-        let mut view = picker.borrow_mut();
-        view.visible = true;
-        view.cells = layout.cells.clone();
-        view.hover = None;
-        view.current = current;
-        view.mon_x = screen.x;
-        view.mon_y = screen.y;
-        view.header_base = if DRAG_ACTIVE.load(Ordering::SeqCst) {
-            format!("{} {}", text.mode_move, wd_core::window::app_name(_target))
-        } else {
-            text.mode_switch.to_string()
-        };
-        view.names = names;
-        view.accent = accent_color();
-        view.strip_left = layout.strip.left;
-        view.strip_top = layout.strip.top;
-    });
-
-    unsafe {
-        let _ = SetWindowPos(
-            osd,
-            HWND_TOPMOST,
-            layout.strip.left,
-            layout.strip.top,
-            layout.strip.width(),
-            layout.strip.height(),
-            SWP_NOACTIVATE | SWP_SHOWWINDOW,
-        );
-        let _ = KillTimer(osd, TIMER_OSD);
-        let _ = ShowWindow(osd, SW_SHOWNOACTIVATE);
-        let _ = SetWindowPos(
-            osd,
-            HWND_TOPMOST,
-            0,
-            0,
-            0,
-            0,
-            SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
-        );
-        let _ = UpdateWindow(osd);
-        let mut actual = RECT::default();
-        let _ = GetWindowRect(osd, &mut actual);
-        log_line(&format!(
-            "picker rect=({},{},{},{}) visible={} actual=({},{},{},{})",
-            layout.strip.left,
-            layout.strip.top,
-            layout.strip.width(),
-            layout.strip.height(),
-            IsWindowVisible(osd).as_bool(),
-            actual.left,
-            actual.top,
-            actual.right,
-            actual.bottom
-        ));
-    }
-}
-
-fn hide_picker() {
+pub(crate) fn hide_picker() {
     PICKER.with(|picker| picker.borrow_mut().visible = false);
     STATE.with(|slot| {
         if let Some(state) = slot.borrow().as_ref() {
@@ -1467,31 +1352,6 @@ fn commit_picker(target: HWND, index: u32, follow: bool, start_rect: RECT) {
         }
     });
 }
-
-fn accent_color() -> u32 {
-    use windows::Win32::System::Registry::{RegGetValueW, HKEY_CURRENT_USER, RRF_RT_REG_DWORD};
-    let mut value: u32 = 0;
-    let mut size = std::mem::size_of::<u32>() as u32;
-    let status = unsafe {
-        RegGetValueW(
-            HKEY_CURRENT_USER,
-            w!("Software\\Microsoft\\Windows\\DWM"),
-            w!("AccentColor"),
-            RRF_RT_REG_DWORD,
-            None,
-            Some(&mut value as *mut u32 as *mut _),
-            Some(&mut size),
-        )
-    };
-    // AccentColor مخزّن 0xAABBGGRR، أي أن البتات 0..23 هي COLORREF (0x00BBGGRR) جاهزة.
-    if status.0 == 0 && value != 0 {
-        value & 0x00FF_FFFF
-    } else {
-        0x00EB_6F2F
-    }
-}
-
-/* --------------------------- navigate mode (M2b) ------------------------- */
 
 fn start_nav(osd: HWND) {
     if PICKER.with(|picker| picker.borrow().visible) {
