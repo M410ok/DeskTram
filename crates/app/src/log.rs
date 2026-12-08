@@ -1,6 +1,14 @@
 //! السجل المحلي: ملف واحد دوّار في `%LOCALAPPDATA%\DeskTram\log.txt`.
 
 use std::io::Write;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+static ENABLED: AtomicBool = AtomicBool::new(true);
+
+/// تمكين/تعطيل الكتابة (log_level = off).
+pub(crate) fn set_enabled(enabled: bool) {
+    ENABLED.store(enabled, Ordering::Relaxed);
+}
 
 /// مسار ملف السجل.
 pub(crate) fn log_path() -> std::path::PathBuf {
@@ -18,7 +26,9 @@ pub(crate) fn log_line(message: &str) {
     }
     if let Ok(meta) = std::fs::metadata(&path) {
         if meta.len() > 1_000_000 {
-            let _ = std::fs::rename(&path, path.with_extension("old.txt"));
+            let old = path.with_extension("old.txt");
+            let _ = std::fs::remove_file(&old);
+            let _ = std::fs::rename(&path, old);
         }
     }
     if let Ok(mut file) = std::fs::OpenOptions::new()

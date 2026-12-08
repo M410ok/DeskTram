@@ -62,6 +62,12 @@ fn startup_key_path() -> PCWSTR {
     w!("Software\\Microsoft\\Windows\\CurrentVersion\\Run")
 }
 
+/// يعيد كتابة مسار التشغيل إن تغيّر مجلد التطبيق.
+pub(crate) fn refresh_startup_path() {
+    if is_startup_enabled() {
+        let _ = enable_startup();
+    }
+}
 pub(crate) fn is_startup_enabled() -> bool {
     use windows::Win32::System::Registry::{RegGetValueW, RRF_RT_REG_SZ};
     let mut size = 0u32;

@@ -18,7 +18,7 @@
     "prev": "Win+Shift+Right"
   },
   "overlay": {
-    "mode": "edge",
+    "mode": "both",
     "edge_dwell_ms": 400,
     "top_offset_px": 96,
     "follow_window": true,
@@ -41,13 +41,13 @@
 | `hotkey.enabled` | bool | `true` | تعطيل الاختصار كليًا |
 | `hotkey.next` | نص | `Win+Shift+Left` | نقل إلى السطح التالي |
 | `hotkey.prev` | نص | `Win+Shift+Right` | نقل إلى السطح السابق |
-| `overlay.mode` | `edge` \| `modifier` \| `both` \| `off` | `edge` | طريقة تفعيل شريط السحب |
+| `overlay.mode` | `edge` \| `modifier` \| `both` \| `off` | `both` | طريقة تفعيل شريط السحب |
 | `overlay.edge_dwell_ms` | 100–2000 | `400` | مدة الثبات أعلى الشاشة |
 | `overlay.top_offset_px` | 64–160 | `96` | بُعد الشريط عن الحافة (تحت Snap) |
 | `overlay.follow_window` | bool | `true` | الانتقال مع النافذة عند الإفلات |
 | `overlay.cell_width/height` | 120–260 / 90–180 | 180/120 | حجم الخلية |
 | `overlay.max_cells` | 4–8 | `8` | أقصى عدد خلايا قبل التصغير |
-| `log_level` | `off` \| `error` \| `info` \| `debug` | `info` | مستوى السجل |
+| `log_level` | `off` \| `info` | `info` | `off` يوقف كتابة السجل |
 
 ## 3. صيغة الاختصار
 

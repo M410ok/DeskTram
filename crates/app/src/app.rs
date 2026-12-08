@@ -28,14 +28,15 @@ use windows::Win32::UI::WindowsAndMessaging::{
     DestroyMenu, DestroyWindow, DispatchMessageW, FindWindowW, GetClientRect, GetCursorPos,
     GetMessageW, GetSystemMetrics, GetWindowRect, IsWindowVisible, IsZoomed, KillTimer, LoadIconW,
     MessageBoxW, PostMessageW, PostQuitMessage, RegisterClassW, RegisterWindowMessageW,
-    SetForegroundWindow, SetTimer, SetWindowPos, SetWindowsHookExW, ShowWindow, TrackPopupMenu,
-    TranslateMessage, UnhookWindowsHookEx, CS_HREDRAW, CS_VREDRAW, CW_USEDEFAULT, HHOOK, HICON,
-    HWND_TOP, HWND_TOPMOST, MB_ICONINFORMATION, MB_OK, MF_CHECKED, MF_GRAYED, MF_STRING, MSG,
+    SendMessageTimeoutW, SetForegroundWindow, SetTimer, SetWindowPos, SetWindowsHookExW,
+    ShowWindow, TrackPopupMenu, TranslateMessage, UnhookWindowsHookEx, CS_HREDRAW, CS_VREDRAW,
+    CW_USEDEFAULT, HHOOK, HICON, HTCAPTION, HWND_TOP, HWND_TOPMOST, IDYES, MB_ICONINFORMATION,
+    MB_ICONWARNING, MB_OK, MB_YESNO, MF_CHECKED, MF_GRAYED, MF_STRING, MSG, SMTO_ABORTIFHUNG,
     SM_CXSCREEN, SM_CYSCREEN, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW,
     SW_HIDE, SW_SHOWNOACTIVATE, SW_SHOWNORMAL, TPM_NONOTIFY, TPM_RETURNCMD, WH_KEYBOARD_LL, WM_APP,
-    WM_CLOSE, WM_DESTROY, WM_HOTKEY, WM_LBUTTONDBLCLK, WM_LBUTTONUP, WM_PAINT, WM_RBUTTONUP,
-    WM_SETTINGCHANGE, WM_TIMER, WNDCLASSW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
-    WS_POPUP,
+    WM_CLOSE, WM_DESTROY, WM_HOTKEY, WM_LBUTTONDBLCLK, WM_LBUTTONUP, WM_NCHITTEST, WM_PAINT,
+    WM_RBUTTONUP, WM_SETTINGCHANGE, WM_TIMER, WNDCLASSW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
+    WS_EX_TOPMOST, WS_POPUP,
 };
 
 use windows::Win32::UI::Accessibility::{SetWinEventHook, UnhookWinEvent, HWINEVENTHOOK};
@@ -44,9 +45,11 @@ use windows::Win32::UI::HiDpi::{
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::{VK_LBUTTON, VK_MENU};
 
-use crate::log::{log_line, open_log_folder};
+use crate::log::{log_line, open_log_folder, set_enabled};
 pub use crate::startup::set_startup;
-use crate::startup::{disable_startup, enable_startup, is_startup_enabled, migrate_startup};
+use crate::startup::{
+    disable_startup, enable_startup, is_startup_enabled, migrate_startup, refresh_startup_path,
+};
 use crate::theme::{refresh_theme_icons, system_uses_light_theme, themed_icon};
 use wd_core::locales::{strings, Lang, Strings};
 use wd_core::{Config, VirtualDesktops};
@@ -202,8 +205,10 @@ pub fn run() -> Result<(), String> {
     }
 
     migrate_startup();
+    refresh_startup_path();
     let first_run = !Config::path().exists();
     let config = Config::load();
+    set_enabled(config.log_level != "off");
     let lang = match config.language.as_str() {
         "ar" => Lang::Ar,
         "en" => Lang::En,
@@ -451,25 +456,37 @@ pub fn run() -> Result<(), String> {
     }
 
     // الاختصار: RegisterHotKey أولا، ثم الهوك الاحتياطي.
-    let left_ok = unsafe {
-        RegisterHotKey(
-            hwnd,
-            HOTKEY_LEFT_ID,
-            HOT_KEY_MODIFIERS(hotkey_mods),
-            VK_LEFT.0 as u32,
-        )
-    }
-    .is_ok();
-    let right_ok = unsafe {
-        RegisterHotKey(
-            hwnd,
-            HOTKEY_RIGHT_ID,
-            HOT_KEY_MODIFIERS(hotkey_mods),
-            VK_RIGHT.0 as u32,
-        )
-    }
-    .is_ok();
-    if !(left_ok && right_ok) {
+    let hotkey_enabled = STATE.with(|slot| {
+        slot.borrow()
+            .as_ref()
+            .map(|state| state.config.hotkey.enabled)
+            .unwrap_or(true)
+    });
+    let left_ok = hotkey_enabled
+        && unsafe {
+            RegisterHotKey(
+                hwnd,
+                HOTKEY_LEFT_ID,
+                HOT_KEY_MODIFIERS(hotkey_mods),
+                VK_LEFT.0 as u32,
+            )
+        }
+        .is_ok();
+    let right_ok = hotkey_enabled
+        && unsafe {
+            RegisterHotKey(
+                hwnd,
+                HOTKEY_RIGHT_ID,
+                HOT_KEY_MODIFIERS(hotkey_mods),
+                VK_RIGHT.0 as u32,
+            )
+        }
+        .is_ok();
+    if !(left_ok && right_ok) && hotkey_enabled {
+        unsafe {
+            let _ = UnregisterHotKey(hwnd, HOTKEY_LEFT_ID);
+            let _ = UnregisterHotKey(hwnd, HOTKEY_RIGHT_ID);
+        }
         let hook = unsafe { SetWindowsHookExW(WH_KEYBOARD_LL, Some(keyboard_hook), None, 0) }
             .map_err(|err| err.to_string())?;
         STATE.with(|slot| {
@@ -665,6 +682,7 @@ unsafe extern "system" fn wndproc(
                 return LRESULT(0);
             }
             if wparam.0 == TIMER_OSD && !PICKER.with(|picker| picker.borrow().visible) {
+                let _ = KillTimer(hwnd, TIMER_OSD);
                 let _ = ShowWindow(hwnd, SW_HIDE);
             }
             LRESULT(0)
@@ -697,7 +715,14 @@ unsafe extern "system" fn wndproc(
             PostQuitMessage(0);
             LRESULT(0)
         }
-        _ => DefWindowProcW(hwnd, message, wparam, lparam),
+        _ => {
+            if message == TASKBAR_CREATED.load(Ordering::SeqCst) as u32 {
+                log_line("taskbar recreated -> re-add icon");
+                let _ = add_tray_icon(hwnd);
+                return LRESULT(0);
+            }
+            DefWindowProcW(hwnd, message, wparam, lparam)
+        }
     }
 }
 
@@ -910,10 +935,22 @@ fn show_menu(hwnd: HWND) {
                 if elevated_task_enabled() {
                     if let Err(err) = set_elevated_task(false) {
                         log_line(&format!("task delete failed: {err}"));
+                        show_message(text.task_failed);
                     }
                 } else if is_admin() {
-                    if let Err(err) = set_elevated_task(true) {
-                        log_line(&format!("task create failed: {err}"));
+                    let warning = wide(text.task_warning);
+                    let title = wide("DeskTram");
+                    let answer = MessageBoxW(
+                        None,
+                        PCWSTR(warning.as_ptr()),
+                        PCWSTR(title.as_ptr()),
+                        MB_YESNO | MB_ICONWARNING,
+                    );
+                    if answer == IDYES {
+                        if let Err(err) = set_elevated_task(true) {
+                            log_line(&format!("task create failed: {err}"));
+                            show_message(text.task_failed);
+                        }
                     }
                 } else {
                     relaunch_elevated();
@@ -1015,7 +1052,10 @@ const TASK_NAME: &str = "DeskTram";
 
 /// هل يوجد تشغيل تلقائي بصلاحيات مسؤول (مهمة مجدولة)؟
 fn elevated_task_enabled() -> bool {
+    #[allow(unused_imports)]
+    use std::os::windows::process::CommandExt;
     std::process::Command::new("schtasks")
+        .creation_flags(0x0800_0000)
         .args(["/query", "/tn", TASK_NAME])
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
@@ -1036,7 +1076,10 @@ fn set_elevated_task(enabled: bool) -> Result<(), String> {
     } else {
         command.args(["/delete", "/tn", TASK_NAME, "/f"]);
     }
+    #[allow(unused_imports)]
+    use std::os::windows::process::CommandExt;
     let status = command
+        .creation_flags(0x0800_0000)
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
         .status()
@@ -1047,6 +1090,20 @@ fn set_elevated_task(enabled: bool) -> Result<(), String> {
         Err(format!("schtasks exit {}", status.code().unwrap_or(-1)))
     }
 }
+/// رسالة للمستخدم حين لا يوجد كونسول (بناء GUI).
+pub fn show_message(text: &str) {
+    let title = wide("DeskTram");
+    let body = wide(text);
+    unsafe {
+        let _ = MessageBoxW(
+            None,
+            PCWSTR(body.as_ptr()),
+            PCWSTR(title.as_ptr()),
+            MB_OK | MB_ICONINFORMATION,
+        );
+    }
+}
+
 pub fn request_quit() -> bool {
     match unsafe { FindWindowW(w!("DeskTram.Osd"), PCWSTR::null()) } {
         Ok(hwnd) => unsafe { PostMessageW(hwnd, WM_CLOSE, WPARAM(0), LPARAM(0)).is_ok() },
@@ -1113,6 +1170,9 @@ fn request_move(direction: i32) {
 }
 
 fn show_osd(state: &mut AppState, title: &str, subtitle: &str) {
+    if !state.config.osd.enabled {
+        return;
+    }
     PICKER.with(|picker| picker.borrow_mut().visible = false);
     OSD_TEXT.with(|text| *text.borrow_mut() = (title.to_string(), subtitle.to_string()));
 
@@ -1165,8 +1225,30 @@ unsafe extern "system" fn win_event_proc(
     );
 }
 
+/// هل بدأ السحب من شريط العنوان (وليس من حافة تحجيم)؟
+fn drag_on_caption(hwnd: HWND) -> bool {
+    let (x, y) = cursor_position();
+    let lparam = LPARAM((((y as isize) & 0xFFFF) << 16) | ((x as isize) & 0xFFFF));
+    let mut result: usize = 0;
+    let handled = unsafe {
+        SendMessageTimeoutW(
+            hwnd,
+            WM_NCHITTEST,
+            WPARAM(0),
+            lparam,
+            SMTO_ABORTIFHUNG,
+            250,
+            Some(&mut result),
+        )
+    };
+    handled.0 != 0 && result as u32 == HTCAPTION
+}
+
 fn start_drag(hwnd: HWND) {
     if hwnd.0.is_null() || wd_core::window::is_shell_window(hwnd) {
+        return;
+    }
+    if !drag_on_caption(hwnd) {
         return;
     }
     // السحب يلغي وضع التنقّل إن كان مفتوحًا.
@@ -1454,8 +1536,8 @@ fn commit_picker(target: HWND, index: u32, follow: bool, start_rect: RECT) {
     // لا نعيد فتح شريط التنقّل فورًا بعد الإفلات لو كان Ctrl+Alt ما زال مضغوطًا.
     NAV_SUPPRESS.store(true, Ordering::SeqCst);
     STATE.with(|slot| {
-        let guard = slot.borrow();
-        let Some(state) = guard.as_ref() else { return };
+        let mut guard = slot.borrow_mut();
+        let Some(state) = guard.as_mut() else { return };
         // لا نعيد النافذة لموضعها القديم؛ تبقى حيث أفلتها المستخدم.
         // الاستثناء الوحيد: لو كبّرها Snap أثناء السحب، نعيد حجمها الأصلي.
         if unsafe { IsZoomed(target).as_bool() } {
@@ -1472,6 +1554,8 @@ fn commit_picker(target: HWND, index: u32, follow: bool, start_rect: RECT) {
             }
         }
         if state.desktop.move_window(target, index).is_err() {
+            let text = strings(state.lang);
+            show_osd(state, text.cannot_move, &wd_core::window::app_name(target));
             return;
         }
         if follow {
@@ -1791,6 +1875,12 @@ fn apply_hotkey(osd: HWND, mods: u32) {
     }
     .is_ok();
     let registered = left && right;
+    if !registered {
+        unsafe {
+            let _ = UnregisterHotKey(osd, HOTKEY_LEFT_ID);
+            let _ = UnregisterHotKey(osd, HOTKEY_RIGHT_ID);
+        }
+    }
 
     STATE.with(|slot| {
         let mut guard = slot.borrow_mut();

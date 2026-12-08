@@ -5,8 +5,6 @@
 #![allow(dead_code)]
 
 pub mod overlay;
-pub mod settings;
 pub mod theme;
-pub mod tray;
 
 pub use overlay::{layout, CellRect, Layout, OverlayMode};

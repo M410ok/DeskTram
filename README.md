@@ -42,7 +42,7 @@ visual desktop picker that appears exactly when you need it.
 
 | Shortcut | Action |
 |---|---|
-| `Win+Shift+Left / Right` | Move the current window to the next / previous desktop |
+| `Win+Shift+Left / Right` | Move the current window to the desktop on the left / right |
 | `Ctrl+Alt` (hold, no drag) | Open the picker — switch only |
 | `Ctrl+Alt` while dragging a window | Open the picker — move the window with you |
 | Drag a window to the top edge | Open the picker automatically |
