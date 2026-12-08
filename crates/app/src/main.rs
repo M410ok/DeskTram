@@ -5,6 +5,7 @@
 
 mod app;
 mod cli;
+mod dialog;
 mod log;
 mod startup;
 mod theme;
@@ -27,11 +28,12 @@ fn main() {
         Ok(Command::StartupOn) => set_startup(true),
         Ok(Command::StartupOff) => set_startup(false),
         Ok(Command::Settings) => {
-            todo!("إرسال أمر --settings للنسخة العاملة عبر Named Pipe")
+            app::show_message("Settings are coming soon. / الإعدادات قريبًا.");
+            app::show_message("Settings are coming soon. / الإعدادات قريبًا.");
         }
         Ok(Command::Run) => {
             if let Err(message) = app::run() {
-                eprintln!("{message}");
+                app::show_message(&message);
                 std::process::exit(6);
             }
         }
