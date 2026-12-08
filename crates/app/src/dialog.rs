@@ -4,17 +4,14 @@ use std::cell::RefCell;
 
 use windows::core::{w, PCWSTR};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
-use windows::Win32::Graphics::Gdi::{
-    CreateFontW, DeleteObject, DrawTextW, GetDC, ReleaseDC, SelectObject, DT_CALCRECT,
-    DT_WORDBREAK, HGDIOBJ,
-};
+use windows::Win32::Graphics::Gdi::{CreateFontW, DeleteObject, HGDIOBJ};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::HiDpi::GetDpiForSystem;
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetMessageW,
-    GetSystemMetrics, MessageBoxW, PostQuitMessage, RegisterClassW, SendMessageW, ShowWindow,
-    TranslateMessage, HMENU, MSG, SM_CXSCREEN, SM_CYSCREEN, SW_SHOW, WINDOW_EX_STYLE, WINDOW_STYLE,
-    WM_CLOSE, WM_COMMAND, WM_KEYDOWN, WM_SETFONT, WNDCLASSW,
+    AdjustWindowRect, CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW,
+    GetMessageW, GetSystemMetrics, MessageBoxW, PostQuitMessage, RegisterClassW, SendMessageW,
+    ShowWindow, TranslateMessage, HMENU, MSG, SM_CXSCREEN, SM_CYSCREEN, SW_SHOW, WINDOW_EX_STYLE,
+    WINDOW_STYLE, WM_CLOSE, WM_COMMAND, WM_KEYDOWN, WM_SETFONT, WNDCLASSW,
 };
 
 const WS_CHILD: u32 = 0x4000_0000;
@@ -117,26 +114,32 @@ fn show(text: &str, yes_no: bool, rtl: bool) {
             w!("Segoe UI"),
         )
     };
-    let mut text_rect = RECT {
-        left: 0,
-        top: 0,
-        right: text_w,
-        bottom: 0,
-    };
-    unsafe {
-        let hdc = GetDC(None);
-        let old = SelectObject(hdc, HGDIOBJ(font.0));
-        let mut buffer = crate::app::wide(text);
-        DrawTextW(hdc, &mut buffer, &mut text_rect, DT_CALCRECT | DT_WORDBREAK);
-        SelectObject(hdc, old);
-        ReleaseDC(None, hdc);
-    }
-    let text_h = text_rect.bottom - text_rect.top;
-    let height = (pad + text_h + pad + button_h + pad).max(210 * scale);
+    let chars_per_line = (text_w / (8 * scale)).max(20) as usize;
+    let est_lines: usize = text
+        .lines()
+        .map(|line| (line.chars().count() / chars_per_line).max(1))
+        .sum();
+    let text_h = (est_lines as i32 * 24 + 10) * scale;
+    let height = (pad + text_h + pad + button_h + pad).max(150 * scale);
     let screen_w = unsafe { GetSystemMetrics(SM_CXSCREEN) };
     let screen_h = unsafe { GetSystemMetrics(SM_CYSCREEN) };
-    let x = (screen_w - width) / 2;
-    let y = (screen_h - height) / 2;
+    let mut window_rect = RECT {
+        left: 0,
+        top: 0,
+        right: width,
+        bottom: height,
+    };
+    unsafe {
+        let _ = AdjustWindowRect(
+            &mut window_rect,
+            WINDOW_STYLE(WS_POPUP | WS_CAPTION | WS_SYSMENU),
+            false,
+        );
+    }
+    let win_w = window_rect.right - window_rect.left;
+    let win_h = window_rect.bottom - window_rect.top;
+    let x = (screen_w - win_w) / 2;
+    let y = (screen_h - win_h) / 2;
     let title = crate::app::wide("DeskTram");
 
     let hwnd = unsafe {
@@ -147,8 +150,8 @@ fn show(text: &str, yes_no: bool, rtl: bool) {
             WINDOW_STYLE(WS_POPUP | WS_CAPTION | WS_SYSMENU | WS_VISIBLE),
             x,
             y,
-            width,
-            height,
+            win_w,
+            win_h,
             None,
             None,
             None,
