@@ -6,8 +6,10 @@
 mod app;
 mod cli;
 mod log;
+mod monitor;
 mod startup;
 mod theme;
+mod util;
 
 use cli::Command;
 use wd_core::VirtualDesktops;

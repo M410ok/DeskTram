@@ -10,15 +10,14 @@ use windows::Win32::Foundation::{
 };
 use windows::Win32::Graphics::Gdi::{
     BeginPaint, CreateFontW, CreateSolidBrush, DeleteObject, DrawTextW, EndPaint, FillRect,
-    FrameRect, GetMonitorInfoW, InvalidateRect, MonitorFromPoint, MonitorFromWindow, SelectObject,
-    SetBkMode, SetTextColor, UpdateWindow, DT_CALCRECT, DT_CENTER, DT_END_ELLIPSIS, DT_SINGLELINE,
-    DT_VCENTER, HGDIOBJ, HMONITOR, MONITORINFO, MONITOR_DEFAULTTONEAREST, PAINTSTRUCT, TRANSPARENT,
+    FrameRect, InvalidateRect, SelectObject, SetBkMode, SetTextColor, UpdateWindow, DT_CALCRECT,
+    DT_CENTER, DT_END_ELLIPSIS, DT_SINGLELINE, DT_VCENTER, HGDIOBJ, PAINTSTRUCT, TRANSPARENT,
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Threading::CreateMutexW;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetAsyncKeyState, RegisterHotKey, UnregisterHotKey, HOT_KEY_MODIFIERS, MOD_ALT, MOD_CONTROL,
-    MOD_SHIFT, MOD_WIN, VK_LEFT, VK_LWIN, VK_RIGHT, VK_RWIN, VK_SHIFT,
+    MOD_SHIFT, MOD_WIN, VK_LEFT, VK_RIGHT,
 };
 use windows::Win32::UI::Shell::{
     IsUserAnAdmin, ShellExecuteW, Shell_NotifyIconW, NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD,
@@ -27,25 +26,23 @@ use windows::Win32::UI::Shell::{
 use windows::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CallNextHookEx, CheckMenuItem, CreatePopupMenu, CreateWindowExW, DefWindowProcW,
     DestroyMenu, DestroyWindow, DispatchMessageW, FindWindowW, GetClientRect, GetCursorPos,
-    GetForegroundWindow, GetMessageW, GetSystemMetrics, GetWindowRect, IsWindowVisible, IsZoomed,
-    KillTimer, MessageBoxW, PostMessageW, PostQuitMessage, RegisterClassW, RegisterWindowMessageW,
-    SendMessageTimeoutW, SetForegroundWindow, SetTimer, SetWindowPos, SetWindowsHookExW,
-    ShowWindow, TrackPopupMenu, TranslateMessage, UnhookWindowsHookEx, CS_HREDRAW, CS_VREDRAW,
-    CW_USEDEFAULT, HHOOK, HTCAPTION, HWND_TOP, HWND_TOPMOST, IDYES, MB_ICONINFORMATION,
-    MB_ICONWARNING, MB_OK, MB_RTLREADING, MB_YESNO, MF_CHECKED, MF_GRAYED, MF_STRING, MSG,
-    SMTO_ABORTIFHUNG, SM_CXSCREEN, SM_CYSCREEN, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
-    SWP_NOZORDER, SWP_SHOWWINDOW, SW_HIDE, SW_SHOWNOACTIVATE, SW_SHOWNORMAL, TPM_NONOTIFY,
-    TPM_RETURNCMD, WH_KEYBOARD_LL, WM_APP, WM_CLOSE, WM_DESTROY, WM_HOTKEY, WM_LBUTTONDBLCLK,
-    WM_LBUTTONUP, WM_NCHITTEST, WM_PAINT, WM_RBUTTONUP, WM_SETTINGCHANGE, WM_TIMER, WNDCLASSW,
-    WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
+    GetMessageW, GetWindowRect, IsWindowVisible, IsZoomed, KillTimer, MessageBoxW, PostMessageW,
+    PostQuitMessage, RegisterClassW, RegisterWindowMessageW, SendMessageTimeoutW,
+    SetForegroundWindow, SetTimer, SetWindowPos, SetWindowsHookExW, ShowWindow, TrackPopupMenu,
+    TranslateMessage, UnhookWindowsHookEx, CS_HREDRAW, CS_VREDRAW, CW_USEDEFAULT, HHOOK, HTCAPTION,
+    HWND_TOP, HWND_TOPMOST, IDYES, MB_ICONINFORMATION, MB_ICONWARNING, MB_OK, MB_RTLREADING,
+    MB_YESNO, MF_CHECKED, MF_GRAYED, MF_STRING, MSG, SMTO_ABORTIFHUNG, SWP_NOACTIVATE, SWP_NOMOVE,
+    SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW, SW_HIDE, SW_SHOWNOACTIVATE, SW_SHOWNORMAL,
+    TPM_NONOTIFY, TPM_RETURNCMD, WH_KEYBOARD_LL, WM_APP, WM_CLOSE, WM_DESTROY, WM_HOTKEY,
+    WM_LBUTTONDBLCLK, WM_LBUTTONUP, WM_NCHITTEST, WM_PAINT, WM_RBUTTONUP, WM_SETTINGCHANGE,
+    WM_TIMER, WNDCLASSW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
 };
 
 use windows::Win32::UI::Accessibility::{SetWinEventHook, UnhookWinEvent, HWINEVENTHOOK};
 use windows::Win32::UI::HiDpi::{
-    GetDpiForMonitor, SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
-    MDT_EFFECTIVE_DPI,
+    SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
 };
-use windows::Win32::UI::Input::KeyboardAndMouse::{VK_LBUTTON, VK_MENU};
+use windows::Win32::UI::Input::KeyboardAndMouse::VK_LBUTTON;
 
 use crate::log::{log_line, open_log_folder, set_enabled};
 pub use crate::startup::set_startup;
@@ -53,6 +50,9 @@ use crate::startup::{
     disable_startup, enable_startup, is_startup_enabled, migrate_startup, refresh_startup_path,
 };
 use crate::theme::{refresh_theme_icons, system_uses_light_theme, themed_icon};
+use crate::util::{
+    copy_wide, ctrl_alt_down, cursor_position, left_button_down, mods_down, now_ms, wide,
+};
 use wd_core::locales::{strings, Lang, Strings};
 use wd_core::{Config, VirtualDesktops};
 
@@ -625,10 +625,6 @@ unsafe extern "system" fn keyboard_hook(code: i32, wparam: WPARAM, lparam: LPARA
     CallNextHookEx(None, code, wparam, lparam)
 }
 
-fn key_down(vk: i32) -> bool {
-    (unsafe { GetAsyncKeyState(vk) } as u16 & 0x8000) != 0
-}
-
 unsafe extern "system" fn wndproc(
     hwnd: HWND,
     message: u32,
@@ -911,18 +907,6 @@ fn remove_tray_icon(hwnd: HWND) {
     }
 }
 
-fn copy_wide(destination: &mut [u16], text: &str) {
-    let mut index = 0;
-    for unit in text.encode_utf16() {
-        if index + 1 >= destination.len() {
-            break;
-        }
-        destination[index] = unit;
-        index += 1;
-    }
-    destination[index] = 0;
-}
-
 pub(crate) fn current_strings() -> &'static Strings {
     STATE.with(|slot| {
         slot.borrow()
@@ -930,10 +914,6 @@ pub(crate) fn current_strings() -> &'static Strings {
             .map(|state| strings(state.lang))
             .unwrap_or_else(|| strings(Lang::En))
     })
-}
-
-pub(crate) fn wide(text: &str) -> Vec<u16> {
-    text.encode_utf16().chain(std::iter::once(0)).collect()
 }
 
 fn show_menu(hwnd: HWND) {
@@ -1290,53 +1270,6 @@ fn request_move(direction: i32) {
     });
 }
 
-/// شاشة المؤشر الحالي وDPI الخاص بها.
-fn monitor_at_cursor() -> (wd_ui::overlay::Screen, u32) {
-    let (x, y) = cursor_position();
-    let monitor = unsafe { MonitorFromPoint(POINT { x, y }, MONITOR_DEFAULTTONEAREST) };
-    monitor_screen(monitor)
-}
-
-/// شاشة النافذة الأمامية وDPI الخاص بها.
-fn monitor_of_foreground() -> (wd_ui::overlay::Screen, u32) {
-    let hwnd = unsafe { GetForegroundWindow() };
-    let monitor = unsafe { MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST) };
-    monitor_screen(monitor)
-}
-
-fn monitor_screen(monitor: HMONITOR) -> (wd_ui::overlay::Screen, u32) {
-    let mut info = MONITORINFO {
-        cbSize: std::mem::size_of::<MONITORINFO>() as u32,
-        ..Default::default()
-    };
-    let mut dpi = 96u32;
-    unsafe {
-        let _ = GetMonitorInfoW(monitor, &mut info);
-        let mut dpi_y = 96u32;
-        let _ = GetDpiForMonitor(monitor, MDT_EFFECTIVE_DPI, &mut dpi, &mut dpi_y);
-    }
-    let rect = info.rcMonitor;
-    if rect.right <= rect.left || rect.bottom <= rect.top {
-        return (
-            wd_ui::overlay::Screen {
-                x: 0,
-                y: 0,
-                width: unsafe { GetSystemMetrics(SM_CXSCREEN) },
-                height: unsafe { GetSystemMetrics(SM_CYSCREEN) },
-            },
-            96,
-        );
-    }
-    (
-        wd_ui::overlay::Screen {
-            x: rect.left,
-            y: rect.top,
-            width: rect.right - rect.left,
-            height: rect.bottom - rect.top,
-        },
-        dpi.max(96),
-    )
-}
 fn show_osd(state: &mut AppState, title: &str, subtitle: &str) {
     if !state.config.osd.enabled {
         return;
@@ -1344,7 +1277,7 @@ fn show_osd(state: &mut AppState, title: &str, subtitle: &str) {
     PICKER.with(|picker| picker.borrow_mut().visible = false);
     OSD_TEXT.with(|text| *text.borrow_mut() = (title.to_string(), subtitle.to_string()));
 
-    let (screen, dpi) = monitor_of_foreground();
+    let (screen, dpi) = crate::monitor::of_foreground();
     let percent = dpi as i32 * 100 / 96;
     SCALE.with(|scale| scale.set(percent));
     let width = OSD_WIDTH * percent / 100;
@@ -1530,7 +1463,7 @@ fn track_tick() {
 
     if now_shown {
         // إذا انتقل السحب إلى شاشة أخرى، أعد تثبيت الشريط عليها.
-        let (screen, _) = monitor_at_cursor();
+        let (screen, _) = crate::monitor::at_cursor();
         let stale = PICKER.with(|picker| {
             let view = picker.borrow();
             view.mon_x != screen.x || view.mon_y != screen.y
@@ -1568,7 +1501,7 @@ fn track_tick() {
 
 fn show_picker(osd: HWND, _target: HWND, lang: Lang, overlay: &wd_core::config::OverlayConfig) {
     log_line("show_picker entered");
-    let (screen, dpi) = monitor_at_cursor();
+    let (screen, dpi) = crate::monitor::at_cursor();
     let (count, current) = STATE.with(|slot| match slot.borrow().as_ref() {
         Some(state) => (
             state.desktop.count().unwrap_or(1),
@@ -1818,31 +1751,6 @@ fn accent_color() -> u32 {
 
 /* --------------------------- navigate mode (M2b) ------------------------- */
 
-fn cursor_position() -> (i32, i32) {
-    let mut point = POINT::default();
-    unsafe {
-        let _ = GetCursorPos(&mut point);
-    }
-    (point.x, point.y)
-}
-
-fn ctrl_alt_down() -> bool {
-    let ctrl = (unsafe { GetAsyncKeyState(0x11) } as u16 & 0x8000) != 0;
-    let alt = (unsafe { GetAsyncKeyState(VK_MENU.0 as i32) } as u16 & 0x8000) != 0;
-    ctrl && alt
-}
-
-fn left_button_down() -> bool {
-    (unsafe { GetAsyncKeyState(VK_LBUTTON.0 as i32) } as u16 & 0x8000) != 0
-}
-
-fn now_ms() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|value| value.as_millis() as u64)
-        .unwrap_or(0)
-}
-
 fn start_nav(osd: HWND) {
     if PICKER.with(|picker| picker.borrow().visible) {
         return;
@@ -1959,17 +1867,6 @@ fn combo_name(mods: u32) -> &'static str {
     } else {
         "مخصص"
     }
-}
-
-fn mods_down(mask: u32) -> bool {
-    let alt = key_down(VK_MENU.0 as i32);
-    let ctrl = key_down(0x11);
-    let shift = key_down(VK_SHIFT.0 as i32);
-    let win = key_down(VK_LWIN.0 as i32) || key_down(VK_RWIN.0 as i32);
-    (mask & MOD_ALT.0 == 0 || alt)
-        && (mask & MOD_CONTROL.0 == 0 || ctrl)
-        && (mask & MOD_SHIFT.0 == 0 || shift)
-        && (mask & MOD_WIN.0 == 0 || win)
 }
 
 /// هل يمكن تسجيل هذا الاختصار الآن؟ (نحاول ثم نلغي)
