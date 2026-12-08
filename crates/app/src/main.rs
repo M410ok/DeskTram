@@ -14,6 +14,7 @@ mod osd;
 mod picker;
 mod startup;
 mod theme;
+mod tray;
 mod util;
 
 use cli::Command;
