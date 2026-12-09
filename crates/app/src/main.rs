@@ -8,6 +8,7 @@ mod cli;
 mod drag;
 mod elevate;
 mod hotkey;
+mod lifecycle;
 mod log;
 mod monitor;
 mod nav;

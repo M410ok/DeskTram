@@ -1,15 +1,15 @@
 //! أيقونة التراي وقائمتها، والتشغيل التلقائي/المسؤول.
 
 use windows::core::{w, PCWSTR};
-use windows::Win32::Foundation::{GetLastError, HWND, LPARAM, POINT, WPARAM};
+use windows::Win32::Foundation::{GetLastError, HWND, POINT};
 use windows::Win32::UI::Shell::{
     Shell_NotifyIconW, NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NOTIFYICONDATAW,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CheckMenuItem, CreatePopupMenu, DestroyMenu, DestroyWindow, FindWindowW,
-    GetCursorPos, MessageBoxW, PostMessageW, SetForegroundWindow, TrackPopupMenu, IDYES,
-    MB_ICONINFORMATION, MB_ICONWARNING, MB_OK, MB_RTLREADING, MB_YESNO, MF_CHECKED, MF_GRAYED,
-    MF_STRING, TPM_NONOTIFY, TPM_RETURNCMD, WM_CLOSE,
+    GetCursorPos, MessageBoxW, SetForegroundWindow, TrackPopupMenu, IDYES, MB_ICONINFORMATION,
+    MB_ICONWARNING, MB_OK, MB_RTLREADING, MB_YESNO, MF_CHECKED, MF_GRAYED, MF_STRING, TPM_NONOTIFY,
+    TPM_RETURNCMD,
 };
 
 use crate::app::{
@@ -241,12 +241,5 @@ pub fn show_message(text: &str) {
     }
     unsafe {
         let _ = MessageBoxW(None, PCWSTR(body.as_ptr()), PCWSTR(title.as_ptr()), flags);
-    }
-}
-
-pub fn request_quit() -> bool {
-    match unsafe { FindWindowW(w!("DeskTram.Osd"), PCWSTR::null()) } {
-        Ok(hwnd) => unsafe { PostMessageW(hwnd, WM_CLOSE, WPARAM(0), LPARAM(0)).is_ok() },
-        Err(_) => false,
     }
 }

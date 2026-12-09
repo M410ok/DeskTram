@@ -17,14 +17,14 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CheckMenuItem, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu,
-    DispatchMessageW, GetCursorPos, GetMessageW, KillTimer, MessageBoxW, PostMessageW,
-    PostQuitMessage, RegisterClassW, RegisterWindowMessageW, SetForegroundWindow, SetTimer,
-    SetWindowPos, SetWindowsHookExW, ShowWindow, TrackPopupMenu, TranslateMessage,
-    UnhookWindowsHookEx, CS_HREDRAW, CS_VREDRAW, CW_USEDEFAULT, HHOOK, HWND_TOPMOST, MB_OK,
-    MB_RTLREADING, MF_CHECKED, MF_STRING, MSG, SWP_NOACTIVATE, SWP_SHOWWINDOW, SW_HIDE,
-    SW_SHOWNOACTIVATE, TPM_NONOTIFY, TPM_RETURNCMD, WH_KEYBOARD_LL, WM_APP, WM_DESTROY, WM_HOTKEY,
-    WM_LBUTTONDBLCLK, WM_LBUTTONUP, WM_PAINT, WM_RBUTTONUP, WM_SETTINGCHANGE, WM_TIMER, WNDCLASSW,
-    WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
+    DispatchMessageW, GetCursorPos, GetMessageW, KillTimer, PostMessageW, PostQuitMessage,
+    RegisterClassW, RegisterWindowMessageW, SetForegroundWindow, SetTimer, SetWindowPos,
+    SetWindowsHookExW, ShowWindow, TrackPopupMenu, TranslateMessage, UnhookWindowsHookEx,
+    CS_HREDRAW, CS_VREDRAW, CW_USEDEFAULT, HHOOK, HWND_TOPMOST, MF_CHECKED, MF_STRING, MSG,
+    SWP_NOACTIVATE, SWP_SHOWWINDOW, SW_HIDE, SW_SHOWNOACTIVATE, TPM_NONOTIFY, TPM_RETURNCMD,
+    WH_KEYBOARD_LL, WM_APP, WM_DESTROY, WM_HOTKEY, WM_LBUTTONDBLCLK, WM_LBUTTONUP, WM_PAINT,
+    WM_RBUTTONUP, WM_SETTINGCHANGE, WM_TIMER, WNDCLASSW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
+    WS_EX_TOPMOST, WS_POPUP,
 };
 
 use windows::Win32::UI::Accessibility::{SetWinEventHook, UnhookWinEvent, HWINEVENTHOOK};
@@ -38,6 +38,7 @@ use crate::hotkey::{
     combo_mods, combo_name, keyboard_hook, probe_free, HOOK_HWND, HOTKEY_LEFT_ID, HOTKEY_MODS,
     HOTKEY_RIGHT_ID, NEXT_VK, PREV_VK,
 };
+pub use crate::lifecycle::request_quit;
 use crate::log::{log_line, set_enabled};
 use crate::nav::{end_nav, start_nav};
 use crate::osd::paint;
@@ -46,7 +47,7 @@ pub use crate::startup::set_startup;
 use crate::startup::{migrate_startup, refresh_startup_path};
 use crate::theme::{refresh_theme_icons, system_uses_light_theme, themed_icon};
 use crate::tray::{add_tray_icon, current_strings, remove_tray_icon, show_about, show_menu};
-pub use crate::tray::{is_running, request_quit, show_message};
+pub use crate::tray::{is_running, show_message};
 use crate::util::{ctrl_alt_down, cursor_position, left_button_down, wide};
 use wd_core::locales::{strings, Lang};
 use wd_core::{Config, VirtualDesktops};
@@ -199,15 +200,8 @@ pub fn run() -> Result<(), String> {
     let build = wd_core::builds::current_build();
     if wd_core::builds::profile_for(build).is_none() {
         let text = strings(lang);
-        let body = wide(&format!("{} (build {build})", text.unsupported_build));
-        let title = wide(text.app_name);
-        let mut flags = MB_OK;
-        if lang == Lang::Ar {
-            flags |= MB_RTLREADING;
-        }
-        unsafe {
-            let _ = MessageBoxW(None, PCWSTR(body.as_ptr()), PCWSTR(title.as_ptr()), flags);
-        }
+        show_message(&format!("{} (build {build})", text.unsupported_build));
+
         log_line(&format!("unsupported build {build}"));
         return Ok(());
     }
@@ -270,13 +264,30 @@ pub fn run() -> Result<(), String> {
 
     EDGE_NAV.store(config.overlay.edge_nav, Ordering::SeqCst);
     let hotkey_mods = combo_mods(&config.hotkey.next);
+    let mut config = config;
+    let mut hotkey_fixed = false;
     match wd_hooks::HotkeySpec::parse(&config.hotkey.next) {
         Ok(spec) => NEXT_VK.store(spec.vk, Ordering::SeqCst),
-        Err(err) => log_line(&format!("invalid hotkey.next: {err}")),
+        Err(err) => {
+            log_line(&format!(
+                "invalid hotkey.next ({err}); using Win+Shift+Left"
+            ));
+            config.hotkey.next = "Win+Shift+Left".to_string();
+            hotkey_fixed = true;
+        }
     }
     match wd_hooks::HotkeySpec::parse(&config.hotkey.prev) {
         Ok(spec) => PREV_VK.store(spec.vk, Ordering::SeqCst),
-        Err(err) => log_line(&format!("invalid hotkey.prev: {err}")),
+        Err(err) => {
+            log_line(&format!(
+                "invalid hotkey.prev ({err}); using Win+Shift+Right"
+            ));
+            config.hotkey.prev = "Win+Shift+Right".to_string();
+            hotkey_fixed = true;
+        }
+    }
+    if hotkey_fixed {
+        let _ = config.save();
     }
     HOTKEY_MODS.store(hotkey_mods as isize, Ordering::SeqCst);
 
@@ -875,7 +886,7 @@ pub(crate) fn show_hotkey_menu(hwnd: HWND) {
         for (id, name, mods) in presets {
             let status = if mods == current {
                 text.hotkey_current
-            } else if probe_free(hwnd, mods, NEXT_VK.load(Ordering::SeqCst)) {
+            } else if probe_free(hwnd, mods, 0x25) {
                 text.hotkey_free
             } else {
                 text.hotkey_reserved

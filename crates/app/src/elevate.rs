@@ -5,9 +5,9 @@ use windows::Win32::Storage::FileSystem::{MoveFileExW, MOVEFILE_REPLACE_EXISTING
 use windows::Win32::UI::Shell::{IsUserAnAdmin, ShellExecuteW};
 use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 
+use crate::lifecycle::request_quit;
 use crate::log::log_line;
 use crate::startup::disable_startup;
-use crate::tray::request_quit;
 use crate::util::wide;
 pub(crate) fn relocate_to_program_files() -> Result<(), String> {
     let program_files =
@@ -129,6 +129,8 @@ pub(crate) fn set_elevated_task(enabled: bool) -> Result<(), String> {
     if status.success() {
         if enabled {
             let _ = disable_startup();
+            // مهمة جديدة دائمًا تُضبط من جديد.
+            let _ = std::fs::remove_file(tuned_marker());
             tune_elevated_task();
         }
         Ok(())
