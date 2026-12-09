@@ -63,3 +63,33 @@ fn screen_of(monitor: HMONITOR) -> (wd_ui::overlay::Screen, u32) {
         dpi.max(96),
     )
 }
+
+/// هل تقع النقطة داخل شريط الحافة العلوية لشاشة تبدأ عند `screen_y`؟
+pub(crate) fn in_top_band(point_y: i32, screen_y: i32, band: i32) -> bool {
+    point_y <= screen_y + band
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const BAND: i32 = 24;
+
+    #[test]
+    fn top_band_primary_monitor() {
+        assert!(in_top_band(0, 0, BAND));
+        assert!(!in_top_band(100, 0, BAND));
+    }
+
+    #[test]
+    fn top_band_monitor_above() {
+        assert!(in_top_band(-1080, -1080, BAND));
+        assert!(!in_top_band(-980, -1080, BAND));
+    }
+
+    #[test]
+    fn top_band_monitor_below() {
+        assert!(in_top_band(1080, 1080, BAND));
+        assert!(!in_top_band(1180, 1080, BAND));
+    }
+}

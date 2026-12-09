@@ -2,7 +2,10 @@
 
 use windows::core::{w, PCWSTR};
 use windows::Win32::Storage::FileSystem::{MoveFileExW, MOVEFILE_REPLACE_EXISTING};
-use windows::Win32::UI::Shell::{IsUserAnAdmin, ShellExecuteW};
+use windows::Win32::System::Com::CoTaskMemFree;
+use windows::Win32::UI::Shell::{
+    FOLDERID_ProgramFiles, IsUserAnAdmin, SHGetKnownFolderPath, ShellExecuteW, KF_FLAG_DEFAULT,
+};
 use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 
 use crate::lifecycle::request_quit;
@@ -11,11 +14,11 @@ use crate::startup::disable_startup;
 use crate::util::wide;
 pub(crate) fn relocate_to_program_files() -> Result<(), String> {
     let program_files =
-        std::env::var_os("ProgramFiles").ok_or_else(|| "ProgramFiles is not set".to_string())?;
-    let target_dir = std::path::PathBuf::from(program_files).join("DeskTram");
+        program_files_dir().ok_or_else(|| "Program Files is not known".to_string())?;
+    let target_dir = program_files.join("DeskTram");
     let exe = std::env::current_exe().map_err(|err| err.to_string())?;
     let target = target_dir.join("DeskTram.exe");
-    if exe == target {
+    if task_allowed_now() {
         // التطبيق في مكانه الآمن: أنشئ المهمة مباشرة.
         set_elevated_task(true)?;
         return Ok(());
@@ -33,6 +36,41 @@ pub(crate) fn relocate_to_program_files() -> Result<(), String> {
 /// هل تعمل الأداة بصلاحيات مسؤول؟
 pub(crate) fn is_admin() -> bool {
     unsafe { IsUserAnAdmin().as_bool() }
+}
+
+/// مجلد Program Files الحقيقي من النظام (لا من متغير البيئة).
+fn program_files_dir() -> Option<std::path::PathBuf> {
+    let path =
+        unsafe { SHGetKnownFolderPath(&FOLDERID_ProgramFiles, KF_FLAG_DEFAULT, None) }.ok()?;
+    let result = unsafe { path.to_string().ok() };
+    unsafe {
+        CoTaskMemFree(Some(path.0 as *const core::ffi::c_void));
+    }
+    result.map(std::path::PathBuf::from)
+}
+
+/// هل التطبيق الحالي هو النسخة المثبتة في Program Files\DeskTram؟
+pub(crate) fn task_allowed_now() -> bool {
+    let Some(exe) = std::env::current_exe()
+        .ok()
+        .and_then(|path| path.canonicalize().ok())
+    else {
+        return false;
+    };
+    let Some(install_dir) =
+        program_files_dir().and_then(|dir| dir.join("DeskTram").canonicalize().ok())
+    else {
+        return false;
+    };
+    matches_install(&exe, &install_dir)
+}
+
+/// هل يطابق المسار مجلد التثبيت واسم الملف المطلوب؟
+fn matches_install(exe: &std::path::Path, install_dir: &std::path::Path) -> bool {
+    exe.parent() == Some(install_dir)
+        && exe
+            .file_name()
+            .is_some_and(|name| name.to_string_lossy().eq_ignore_ascii_case("DeskTram.exe"))
 }
 
 /// إعادة تشغيل الأداة بصلاحيات مسؤول ثم إغلاق النسخة الحالية.
@@ -118,6 +156,9 @@ pub(crate) fn set_elevated_task(enabled: bool) -> Result<(), String> {
     if !enabled {
         let _ = std::fs::remove_file(tuned_marker());
     }
+    if enabled && !task_allowed_now() {
+        return Err("task requires the installed copy".to_string());
+    }
     #[allow(unused_imports)]
     use std::os::windows::process::CommandExt;
     let status = command
@@ -173,6 +214,27 @@ pub(crate) fn replace_executable(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn allows_exe_inside_program_files() {
+        let install_dir = std::path::Path::new(r"C:\Program Files\DeskTram");
+        let exe = std::path::Path::new(r"C:\Program Files\DeskTram\DeskTram.exe");
+        assert!(matches_install(exe, install_dir));
+    }
+
+    #[test]
+    fn rejects_exe_in_downloads() {
+        let install_dir = std::path::Path::new(r"C:\Program Files\DeskTram");
+        let exe = std::path::Path::new(r"C:\Users\M\Downloads\DeskTram.exe");
+        assert!(!matches_install(exe, install_dir));
+    }
+
+    #[test]
+    fn rejects_exe_in_other_program_files_folder() {
+        let install_dir = std::path::Path::new(r"C:\Program Files\DeskTram");
+        let exe = std::path::Path::new(r"C:\Program Files\Other\DeskTram.exe");
+        assert!(!matches_install(exe, install_dir));
+    }
 
     #[test]
     fn replaces_target_atomically() {

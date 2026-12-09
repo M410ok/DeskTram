@@ -131,6 +131,7 @@ pub(crate) struct DragState {
     pub(crate) shown: bool,
     pub(crate) edge_since: Option<std::time::Instant>,
     pub(crate) hover: Option<u32>,
+    pub(crate) canceled: bool,
 }
 
 thread_local! {
@@ -207,7 +208,9 @@ pub fn run() -> Result<(), String> {
     }
 
     if std::env::args().any(|arg| arg == "--elevated-startup") && is_admin() {
-        if let Err(err) = set_elevated_task(true) {
+        if !crate::elevate::task_allowed_now() {
+            log_line("refusing elevated startup task: not the installed copy");
+        } else if let Err(err) = set_elevated_task(true) {
             log_line(&format!("elevated startup task failed: {err}"));
         }
     } else if is_admin() && elevated_task_enabled() {
@@ -376,8 +379,9 @@ pub fn run() -> Result<(), String> {
                 continue;
             }
             let (cursor_x, cursor_y) = cursor_position();
+            let (screen, _) = crate::monitor::at_cursor();
             let at_edge = EDGE_NAV.load(Ordering::SeqCst)
-                && cursor_y <= EDGE_HOVER_PX
+                && crate::monitor::in_top_band(cursor_y, screen.y, EDGE_HOVER_PX)
                 && !(cursor_x == 0 && cursor_y == 0);
             // أثناء UAC/الشاشة الآمنة نُصفّر العدّادات حتى لا تُفتح بعد إغلاقها.
             if held > 0 || edge_held > 0 {

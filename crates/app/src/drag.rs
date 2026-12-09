@@ -100,6 +100,7 @@ pub(crate) fn start_drag(hwnd: HWND) {
             shown: false,
             edge_since: None,
             hover: None,
+            canceled: false,
         });
         unsafe {
             let _ = SetTimer(state.hwnd, TIMER_TRACK, TRACK_MS, None);
@@ -129,18 +130,38 @@ pub(crate) fn track_tick() {
             drag.shown,
             drag.hover,
             drag.edge_since,
+            drag.canceled,
             state.config.overlay.clone(),
             state.lang,
         ))
     });
-    let Some((osd, target, start_rect, shown, hover, edge_since, overlay, lang)) = snapshot else {
+    let Some((osd, target, start_rect, shown, hover, edge_since, canceled, overlay, lang)) =
+        snapshot
+    else {
         return;
     };
+
+    // Esc يلغي السحب أثناء ظهور الشريط.
+    let escape_down = (unsafe { GetAsyncKeyState(0x1B) } as u16 & 0x8001) != 0;
+    if shown && !canceled && escape_down {
+        log_line("drag cancel: escape");
+        hide_picker();
+        STATE.with(|slot| {
+            let mut guard = slot.borrow_mut();
+            let Some(state) = guard.as_mut() else { return };
+            if let Some(drag) = state.drag.as_mut() {
+                drag.canceled = true;
+                drag.shown = false;
+                drag.hover = None;
+            }
+        });
+        return;
+    }
 
     if !button_down {
         log_line(&format!("tick: button up -> clear (shown={shown})"));
         hide_picker();
-        if shown {
+        if !canceled && shown {
             if let Some(index) = hover {
                 commit_picker(target, index, overlay.follow_window, start_rect);
             }
@@ -161,7 +182,8 @@ pub(crate) fn track_tick() {
     // أثناء السحب نفسه، وكان ذلك يقتل الجلسة قبل أول نبضة.
 
     let mode = wd_ui::OverlayMode::parse(&overlay.mode);
-    let in_band = point.y <= EDGE_BAND_PX;
+    let (screen, _) = crate::monitor::at_cursor();
+    let in_band = crate::monitor::in_top_band(point.y, screen.y, EDGE_BAND_PX);
     let edge_started = if mode.edge_enabled() && in_band {
         edge_since.or_else(|| Some(std::time::Instant::now()))
     } else if !in_band {
@@ -175,14 +197,13 @@ pub(crate) fn track_tick() {
     let modifier_done = mode != wd_ui::OverlayMode::Off && ctrl_alt_down();
 
     let mut now_shown = shown;
-    if !shown && (dwell_done || modifier_done) {
+    if !shown && !canceled && !escape_down && (dwell_done || modifier_done) {
         show_picker(osd, target, lang, &overlay);
         now_shown = true;
     }
 
     if now_shown {
         // إذا انتقل السحب إلى شاشة أخرى، أعد تثبيت الشريط عليها.
-        let (screen, _) = crate::monitor::at_cursor();
         let stale = PICKER.with(|picker| {
             let view = picker.borrow();
             view.mon_x != screen.x || view.mon_y != screen.y
