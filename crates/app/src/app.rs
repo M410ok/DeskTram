@@ -35,8 +35,8 @@ use windows::Win32::UI::HiDpi::{
 use crate::drag::{start_drag, track_tick, win_event_proc};
 use crate::elevate::{elevated_task_enabled, is_admin, set_elevated_task, tune_elevated_task};
 use crate::hotkey::{
-    combo_mods, combo_name, keyboard_hook, probe_free, HOOK_HWND, HOTKEY_LEFT_ID, HOTKEY_MODS,
-    HOTKEY_RIGHT_ID, NEXT_VK, PREV_VK,
+    combo_name, keyboard_hook, probe_free, HOOK_HWND, HOTKEY_LEFT_ID, HOTKEY_MODS, HOTKEY_RIGHT_ID,
+    NEXT_VK, PREV_VK,
 };
 pub use crate::lifecycle::{is_running, request_quit};
 use crate::log::{log_line, set_enabled};
@@ -263,32 +263,50 @@ pub fn run() -> Result<(), String> {
     HOOK_HWND.store(hwnd.0 as isize, Ordering::SeqCst);
 
     EDGE_NAV.store(config.overlay.edge_nav, Ordering::SeqCst);
-    let hotkey_mods = combo_mods(&config.hotkey.next);
     let mut config = config;
     let mut hotkey_fixed = false;
     let defaults = wd_core::config::HotkeyConfig::default();
-    match wd_hooks::HotkeySpec::parse(&config.hotkey.next) {
-        Ok(spec) => NEXT_VK.store(spec.vk, Ordering::SeqCst),
+    let next_spec = match wd_hooks::HotkeySpec::parse(&config.hotkey.next) {
+        Ok(spec) => spec,
         Err(err) => {
             log_line(&format!("invalid hotkey.next ({err}); using default"));
             config.hotkey.next = defaults.next.clone();
-            if let Ok(spec) = wd_hooks::HotkeySpec::parse(&defaults.next) {
-                NEXT_VK.store(spec.vk, Ordering::SeqCst);
-            }
             hotkey_fixed = true;
+            wd_hooks::HotkeySpec::parse(&defaults.next).expect("default hotkey is valid")
         }
-    }
-    match wd_hooks::HotkeySpec::parse(&config.hotkey.prev) {
-        Ok(spec) => PREV_VK.store(spec.vk, Ordering::SeqCst),
+    };
+    let mut prev_spec = match wd_hooks::HotkeySpec::parse(&config.hotkey.prev) {
+        Ok(spec) => spec,
         Err(err) => {
             log_line(&format!("invalid hotkey.prev ({err}); using default"));
             config.hotkey.prev = defaults.prev.clone();
-            if let Ok(spec) = wd_hooks::HotkeySpec::parse(&defaults.prev) {
-                PREV_VK.store(spec.vk, Ordering::SeqCst);
-            }
             hotkey_fixed = true;
+            wd_hooks::HotkeySpec::parse(&defaults.prev).expect("default hotkey is valid")
         }
+    };
+    // الاتجاهان يتشاركان المعدّلات؛ اختلافها يُصلح إلى معدّلات next مع Right.
+    if prev_spec.modifiers != next_spec.modifiers {
+        log_line("hotkey.prev modifiers differ; reset to next modifiers + Right");
+        prev_spec = wd_hooks::HotkeySpec {
+            modifiers: next_spec.modifiers,
+            vk: 0x27,
+        };
+        config.hotkey.prev = format!("{}+Right", combo_name(next_spec.modifiers));
+        hotkey_fixed = true;
     }
+    // مفتاحان متطابقان يلغيان التسجيل؛ أعد prev إلى Right.
+    if next_spec.vk == prev_spec.vk {
+        log_line("hotkey.next and prev share a key; prev reset to Right");
+        prev_spec = wd_hooks::HotkeySpec {
+            modifiers: next_spec.modifiers,
+            vk: 0x27,
+        };
+        config.hotkey.prev = format!("{}+Right", combo_name(next_spec.modifiers));
+        hotkey_fixed = true;
+    }
+    NEXT_VK.store(next_spec.vk, Ordering::SeqCst);
+    PREV_VK.store(prev_spec.vk, Ordering::SeqCst);
+    let hotkey_mods = next_spec.modifiers;
     if hotkey_fixed {
         let _ = config.save();
     }
@@ -321,11 +339,11 @@ pub fn run() -> Result<(), String> {
     log_line(&format!(
         "hotkey {} free={}",
         combo_name(hotkey_mods),
-        hotkey_pair_free(hwnd, hotkey_mods)
+        hotkey_config_free(hwnd, hotkey_mods)
     ));
     if first_run {
         let text = strings(lang);
-        let status = if hotkey_pair_free(hwnd, hotkey_mods) {
+        let status = if hotkey_config_free(hwnd, hotkey_mods) {
             text.hotkey_free
         } else {
             text.hotkey_reserved
@@ -779,6 +797,12 @@ pub(crate) fn show_osd(state: &mut AppState, title: &str, subtitle: &str) {
 }
 
 /* ------------------------------ M2: picker ------------------------------ */
+
+/// هل يمكن تسجيل المفتاحين المهيأين بهذه المعدّلات؟
+fn hotkey_config_free(hwnd: HWND, mods: u32) -> bool {
+    probe_free(hwnd, mods, NEXT_VK.load(Ordering::SeqCst))
+        && probe_free(hwnd, mods, PREV_VK.load(Ordering::SeqCst))
+}
 
 /// هل يمكن تسجيل زوج الأسهم (Left+Right) بهذه المعدّلات؟
 fn hotkey_pair_free(hwnd: HWND, mods: u32) -> bool {
