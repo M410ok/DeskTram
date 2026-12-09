@@ -8,7 +8,7 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
 };
 use windows::Win32::UI::WindowsAndMessaging::{CallNextHookEx, PostMessageW, WM_HOTKEY};
 
-use crate::util::mods_down;
+use crate::util::key_down;
 
 pub(crate) const HOTKEY_LEFT_ID: i32 = 1;
 pub(crate) const HOTKEY_RIGHT_ID: i32 = 2;
@@ -34,7 +34,7 @@ pub(crate) unsafe extern "system" fn keyboard_hook(
         let is_arrow = vk == next_vk || vk == prev_vk;
         if (message == 0x0100 || message == 0x0104)
             && is_arrow
-            && mods_down(HOTKEY_MODS.load(Ordering::SeqCst) as u32)
+            && mods_exact(HOTKEY_MODS.load(Ordering::SeqCst) as u32)
         {
             let id = if vk == next_vk {
                 HOTKEY_LEFT_ID
@@ -74,15 +74,6 @@ pub(crate) fn combo_string(mods: u32) -> String {
     parts.join("+")
 }
 
-/// اسم السهم إن كان المفتاح سهمًا.
-pub(crate) fn arrow_name(vk: u32) -> Option<&'static str> {
-    match vk {
-        0x25 => Some("Left"),
-        0x27 => Some("Right"),
-        _ => None,
-    }
-}
-
 /// اسم مقروء للمعدّلات.
 pub(crate) fn combo_name(mods: u32) -> &'static str {
     if mods == MOD_WIN.0 | MOD_SHIFT.0 {
@@ -97,6 +88,7 @@ pub(crate) fn combo_name(mods: u32) -> &'static str {
 }
 
 /// هل يمكن تسجيل هذا الاختصار الآن؟ (نحاول ثم نلغي)
+// shortcut: "available" means RegisterHotKey works, not that the combo fires (hook may differ).
 pub(crate) fn probe_free(hwnd: HWND, mods: u32, vk: u32) -> bool {
     const PROBE_ID: i32 = 9100;
     let ok = unsafe { RegisterHotKey(hwnd, PROBE_ID, HOT_KEY_MODIFIERS(mods), vk) }.is_ok();
@@ -107,6 +99,19 @@ pub(crate) fn probe_free(hwnd: HWND, mods: u32, vk: u32) -> bool {
     }
     ok
 }
+
+/// مطابقة معدّلات دقيقة (بعكس `RegisterHotKey`، لا يكفي وجودها فقط).
+fn mods_exact(mods: u32) -> bool {
+    let ctrl = key_down(0x11);
+    let shift = key_down(0x10);
+    let alt = key_down(0x12);
+    let win = key_down(0x5B) || key_down(0x5C);
+    ctrl == (mods & MOD_CONTROL.0 != 0)
+        && shift == (mods & MOD_SHIFT.0 != 0)
+        && alt == (mods & MOD_ALT.0 != 0)
+        && win == (mods & MOD_WIN.0 != 0)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

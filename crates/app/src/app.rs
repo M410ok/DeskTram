@@ -35,8 +35,8 @@ use windows::Win32::UI::HiDpi::{
 use crate::drag::{start_drag, track_tick, win_event_proc};
 use crate::elevate::{elevated_task_enabled, is_admin, set_elevated_task, tune_elevated_task};
 use crate::hotkey::{
-    arrow_name, combo_name, combo_string, keyboard_hook, probe_free, HOOK_HWND, HOTKEY_LEFT_ID,
-    HOTKEY_MODS, HOTKEY_RIGHT_ID, NEXT_VK, PREV_VK,
+    combo_name, combo_string, keyboard_hook, probe_free, HOOK_HWND, HOTKEY_LEFT_ID, HOTKEY_MODS,
+    HOTKEY_RIGHT_ID, NEXT_VK, PREV_VK,
 };
 pub use crate::lifecycle::{is_running, request_quit};
 use crate::log::{log_line, set_enabled};
@@ -265,42 +265,26 @@ pub fn run() -> Result<(), String> {
     EDGE_NAV.store(config.overlay.edge_nav, Ordering::SeqCst);
     let mut config = config;
     let mut hotkey_fixed = false;
-    let defaults = wd_core::config::HotkeyConfig::default();
-    let next_spec = match wd_hooks::HotkeySpec::parse(&config.hotkey.next) {
-        Ok(spec) => spec,
-        Err(err) => {
-            log_line(&format!("invalid hotkey.next ({err}); using default"));
-            config.hotkey.next = defaults.next.clone();
-            hotkey_fixed = true;
-            wd_hooks::HotkeySpec::parse(&defaults.next).expect("default hotkey is valid")
-        }
-    };
-    let mut prev_spec = match wd_hooks::HotkeySpec::parse(&config.hotkey.prev) {
-        Ok(spec) => spec,
-        Err(err) => {
-            log_line(&format!("invalid hotkey.prev ({err}); using default"));
-            config.hotkey.prev = defaults.prev.clone();
-            hotkey_fixed = true;
-            wd_hooks::HotkeySpec::parse(&defaults.prev).expect("default hotkey is valid")
-        }
-    };
-    // الاتجاهان يتشاركان المعدّلات، ولا يجوز أن يتساوى المفتاحان.
-    if prev_spec.modifiers != next_spec.modifiers || prev_spec.vk == next_spec.vk {
-        match repair_prev(next_spec, prev_spec, &config.hotkey.prev) {
-            Some((spec, text)) => {
-                prev_spec = spec;
-                config.hotkey.prev = text;
-                hotkey_fixed = true;
-                log_line("hotkey.prev repaired to next modifiers");
+    if config.hotkey.enabled {
+        let (next_text, prev_text, fixed) =
+            normalize_hotkeys(&config.hotkey.next, &config.hotkey.prev);
+        if fixed {
+            config.hotkey.next = next_text;
+            config.hotkey.prev = prev_text;
+            if let Err(err) = config.save() {
+                log_line(&format!("config save failed: {err}"));
             }
-            None => log_line("hotkey.prev could not be repaired; check config"),
+            hotkey_fixed = true;
         }
     }
+    let defaults = wd_core::config::HotkeyConfig::default();
+    let next_spec = parse_or_default(&config.hotkey.next, &defaults.next);
+    let prev_spec = parse_or_default(&config.hotkey.prev, &defaults.prev);
     NEXT_VK.store(next_spec.vk, Ordering::SeqCst);
     PREV_VK.store(prev_spec.vk, Ordering::SeqCst);
     let hotkey_mods = next_spec.modifiers;
     if hotkey_fixed {
-        let _ = config.save();
+        log_line("hotkeys normalized");
     }
     HOTKEY_MODS.store(hotkey_mods as isize, Ordering::SeqCst);
 
@@ -805,8 +789,12 @@ fn ensure_hook(state: &mut AppState) {
     if state.hook.is_some() {
         return;
     }
-    if let Ok(hook) = unsafe { SetWindowsHookExW(WH_KEYBOARD_LL, Some(keyboard_hook), None, 0) } {
-        state.hook = Some(hook);
+    match unsafe { SetWindowsHookExW(WH_KEYBOARD_LL, Some(keyboard_hook), None, 0) } {
+        Ok(hook) => {
+            state.hook = Some(hook);
+            log_line("hotkey hook installed (fallback)");
+        }
+        Err(err) => log_line(&format!("hotkey hook failed: {err}")),
     }
 }
 
@@ -817,28 +805,13 @@ fn apply_hotkey(osd: HWND, mods: u32) {
             .map(|state| state.config.hotkey.enabled)
             .unwrap_or(true)
     });
+    if !enabled {
+        log_line("hotkey disabled; change ignored");
+        return;
+    }
     unsafe {
         let _ = UnregisterHotKey(osd, HOTKEY_LEFT_ID);
         let _ = UnregisterHotKey(osd, HOTKEY_RIGHT_ID);
-    }
-    if !enabled {
-        HOTKEY_MODS.store(mods as isize, Ordering::SeqCst);
-        STATE.with(|slot| {
-            let mut guard = slot.borrow_mut();
-            if let Some(state) = guard.as_mut() {
-                if let Some(hook) = state.hook.take() {
-                    unsafe {
-                        let _ = UnhookWindowsHookEx(hook);
-                    }
-                }
-                let name = combo_name(mods);
-                state.config.hotkey.next = format!("{name}+Left");
-                state.config.hotkey.prev = format!("{name}+Right");
-                let _ = state.config.save();
-            }
-        });
-        log_line("hotkey disabled; change ignored");
-        return;
     }
     HOTKEY_MODS.store(mods as isize, Ordering::SeqCst);
 
@@ -876,7 +849,9 @@ fn apply_hotkey(osd: HWND, mods: u32) {
         let name = combo_name(mods);
         state.config.hotkey.next = format!("{name}+Left");
         state.config.hotkey.prev = format!("{name}+Right");
-        let _ = state.config.save();
+        if let Err(err) = state.config.save() {
+            log_line(&format!("config save failed: {err}"));
+        }
         if registered {
             if let Some(hook) = state.hook.take() {
                 unsafe {
@@ -945,22 +920,44 @@ pub(crate) fn show_hotkey_menu(hwnd: HWND) {
         }
     }
 }
+/// يطبّع زوج الاختصار حسب المواصفة: معدّلات موحّدة، مفتاحان مختلفان.
+fn normalize_hotkeys(next_text: &str, prev_text: &str) -> (String, String, bool) {
+    let defaults = wd_core::config::HotkeyConfig::default();
+    let next = parse_or_default(next_text, &defaults.next);
+    let mut prev = parse_or_default(prev_text, &defaults.prev);
+    let mut fixed = wd_hooks::HotkeySpec::parse(next_text).is_err()
+        || wd_hooks::HotkeySpec::parse(prev_text).is_err();
+    if prev.modifiers != next.modifiers || prev.vk == next.vk {
+        let vk = if prev.vk == next.vk {
+            if next.vk == 0x27 {
+                0x25
+            } else {
+                0x27
+            }
+        } else {
+            prev.vk
+        };
+        prev = wd_hooks::HotkeySpec {
+            modifiers: next.modifiers,
+            vk,
+        };
+        fixed = true;
+    }
+    (spec_text(next), spec_text(prev), fixed)
+}
 
-/// يوحّد معدّلات prev مع next؛ ويختار سهمًا معاكسًا عند تساوي المفتاح.
-fn repair_prev(
-    next_spec: wd_hooks::HotkeySpec,
-    prev_spec: wd_hooks::HotkeySpec,
-    prev_text: &str,
-) -> Option<(wd_hooks::HotkeySpec, String)> {
-    let (vk, key_text) = if prev_spec.vk == next_spec.vk {
-        let vk = if next_spec.vk == 0x27 { 0x25 } else { 0x27 };
-        (vk, arrow_name(vk)?.to_string())
-    } else {
-        (prev_spec.vk, prev_text.rsplit('+').next()?.to_string())
-    };
-    let text = format!("{}+{key_text}", combo_string(next_spec.modifiers));
-    let spec = wd_hooks::HotkeySpec::parse(&text).ok()?;
-    (spec.vk == vk).then_some((spec, text))
+fn parse_or_default(text: &str, fallback: &str) -> wd_hooks::HotkeySpec {
+    wd_hooks::HotkeySpec::parse(text)
+        .or_else(|_| wd_hooks::HotkeySpec::parse(fallback))
+        .expect("default hotkey is valid")
+}
+
+fn spec_text(spec: wd_hooks::HotkeySpec) -> String {
+    format!(
+        "{}+{}",
+        combo_string(spec.modifiers),
+        wd_hooks::key_label(spec.vk).unwrap_or_default()
+    )
 }
 
 #[cfg(test)]
@@ -972,20 +969,40 @@ mod tests {
     }
 
     #[test]
-    fn repairs_prev_modifiers_for_a_letter_key() {
-        let next = spec("Win+Shift+Left");
-        let prev = spec("Alt+1");
-        let (fixed, text) = repair_prev(next, prev, "Alt+1").expect("repairable");
-        assert_eq!(fixed.modifiers, next.modifiers);
-        assert_eq!(fixed.vk, prev.vk);
-        assert_eq!(text, "Win+Shift+1");
+    fn valid_pair_is_untouched() {
+        let (next, prev, fixed) = normalize_hotkeys("Win+Shift+Left", "Win+Shift+Right");
+        assert_eq!(
+            (next.as_str(), prev.as_str(), fixed),
+            ("Win+Shift+Left", "Win+Shift+Right", false)
+        );
     }
 
     #[test]
-    fn picks_opposite_arrow_when_keys_match() {
-        let next = spec("Alt+Right");
-        let (fixed, text) = repair_prev(next, next, "Alt+Right").expect("repairable");
-        assert_eq!(fixed.vk, 0x25);
-        assert_eq!(text, "Alt+Left");
+    fn accepts_any_part_order() {
+        let (_, prev, fixed) = normalize_hotkeys("Win+Shift+Left", "2+Ctrl+Alt");
+        assert!(fixed);
+        assert_eq!(prev, "Win+Shift+2");
+    }
+
+    #[test]
+    fn repairs_invalid_next_to_default() {
+        let (next, _, fixed) = normalize_hotkeys("Win+Shift", "Win+Shift+Right");
+        assert!(fixed);
+        assert_eq!(next, "Win+Shift+Left");
+    }
+
+    #[test]
+    fn mixed_modifiers_keep_prev_key() {
+        let (_, prev, fixed) = normalize_hotkeys("Win+Shift+Left", "Alt+1");
+        assert!(fixed);
+        assert_eq!(prev, "Win+Shift+1");
+    }
+
+    #[test]
+    fn equal_keys_pick_opposite_arrow() {
+        let (_, prev, fixed) = normalize_hotkeys("Alt+Right", "Alt+Right");
+        assert!(fixed);
+        assert_eq!(prev, "Alt+Left");
+        assert_eq!(spec(&prev).vk, 0x25);
     }
 }

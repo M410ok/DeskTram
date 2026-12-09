@@ -8,5 +8,5 @@
 pub mod keyboard;
 pub mod movesize;
 
-pub use keyboard::HotkeySpec;
+pub use keyboard::{key_label, HotkeySpec};
 pub use movesize::{DragEvent, DragPhase, DragSession, MoveTracker};

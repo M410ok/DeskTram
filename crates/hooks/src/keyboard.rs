@@ -51,6 +51,24 @@ impl HotkeySpec {
     }
 }
 
+/// الاسم القياسي للمفتاح، لعكس `parse_vk` عند إعادة كتابة النص.
+pub fn key_label(vk: u32) -> Option<String> {
+    if (b'A' as u32..=b'Z' as u32).contains(&vk) || (b'0' as u32..=b'9' as u32).contains(&vk) {
+        return Some((vk as u8 as char).to_string());
+    }
+    let name = match vk {
+        0x25 => "Left",
+        0x26 => "Up",
+        0x28 => "Down",
+        0x27 => "Right",
+        0x20 => "Space",
+        0x09 => "Tab",
+        0x70..=0x87 => return Some(format!("F{}", vk - 0x70 + 1)),
+        _ => return None,
+    };
+    Some(name.to_string())
+}
+
 fn parse_vk(name: &str) -> Result<u32, String> {
     if name.chars().count() == 1 {
         let ch = name.chars().next().unwrap().to_ascii_uppercase();
@@ -66,6 +84,7 @@ fn parse_vk(name: &str) -> Result<u32, String> {
         "space" => 0x20,
         "tab" => 0x09,
         _ => {
+            // shortcut: F12 is accepted but Windows reserves it for debuggers.
             if let Some(number) = name.strip_prefix('f') {
                 if let Ok(n) = number.parse::<u32>() {
                     if (1..=24).contains(&n) {
@@ -105,6 +124,18 @@ mod tests {
     #[test]
     fn rejects_two_keys() {
         assert!(HotkeySpec::parse("Win+A+B").is_err());
+    }
+
+    #[test]
+    fn key_label_roundtrips_parse() {
+        for text in [
+            "A", "Z", "0", "9", "Left", "Right", "Up", "Down", "Space", "Tab", "F1", "F24",
+        ] {
+            let spec = HotkeySpec::parse(&format!("Ctrl+{text}")).expect("valid");
+            let label = key_label(spec.vk).expect("label");
+            let again = HotkeySpec::parse(&format!("Ctrl+{label}")).expect("reparse");
+            assert_eq!(spec, again, "{text}");
+        }
     }
 
     #[test]
