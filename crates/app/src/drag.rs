@@ -7,9 +7,9 @@ use windows::Win32::Graphics::Gdi::InvalidateRect;
 use windows::Win32::UI::Accessibility::HWINEVENTHOOK;
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_LBUTTON};
 use windows::Win32::UI::WindowsAndMessaging::{
-    GetCursorPos, IsZoomed, KillTimer, PostMessageW, SendMessageTimeoutW, SetForegroundWindow,
-    SetTimer, SetWindowPos, HTCAPTION, HWND_TOP, SMTO_ABORTIFHUNG, SWP_NOACTIVATE, SWP_NOZORDER,
-    WM_NCHITTEST,
+    GetCursorPos, GetWindowRect, IsZoomed, KillTimer, PostMessageW, SendMessageTimeoutW,
+    SetForegroundWindow, SetTimer, SetWindowPos, HWND_TOP, SMTO_ABORTIFHUNG, SWP_NOACTIVATE,
+    SWP_NOZORDER, WM_NCHITTEST,
 };
 
 use crate::app::{
@@ -22,6 +22,7 @@ use crate::nav::{end_nav, nav_tick};
 use crate::picker::{hide_picker, picker_hit, show_picker, PICKER};
 use crate::util::{ctrl_alt_down, cursor_position};
 use wd_core::locales::strings;
+
 pub(crate) unsafe extern "system" fn win_event_proc(
     _hook: HWINEVENTHOOK,
     event: u32,
@@ -48,12 +49,12 @@ pub(crate) unsafe extern "system" fn win_event_proc(
     );
 }
 
-/// هل بدأ السحب من شريط العنوان (وليس من حافة تحجيم)؟
+/// هل بدأ السحب من شريط العنوان (لا من مقبض تحجيم)؟
 fn drag_on_caption(hwnd: HWND) -> bool {
     let (x, y) = cursor_position();
     let lparam = LPARAM((((y as isize) & 0xFFFF) << 16) | ((x as isize) & 0xFFFF));
     let mut result: usize = 0;
-    let handled = unsafe {
+    let _ = unsafe {
         SendMessageTimeoutW(
             hwnd,
             WM_NCHITTEST,
@@ -64,10 +65,20 @@ fn drag_on_caption(hwnd: HWND) -> bool {
             Some(&mut result),
         )
     };
-    handled.0 != 0 && result as u32 == HTCAPTION
+    let hit = result as u32;
+    // النظام بدأ نقلًا بالفعل؛ نرفض فقط مقابض تغيير الحجم 10..=17.
+    !(10..=17).contains(&hit)
 }
 
 pub(crate) fn start_drag(hwnd: HWND) {
+    let active = STATE.with(|slot| {
+        slot.borrow()
+            .as_ref()
+            .is_some_and(|state| state.drag.is_some())
+    });
+    if active {
+        return;
+    }
     if hwnd.0.is_null() || wd_core::window::is_shell_window(hwnd) {
         return;
     }
@@ -194,7 +205,10 @@ pub(crate) fn track_tick() {
 
     let mode = wd_ui::OverlayMode::parse(&overlay.mode);
     let (screen, _) = crate::monitor::at_cursor();
-    let in_band = crate::monitor::in_top_band(point.y, screen.y, EDGE_BAND_PX);
+    let mut rect = RECT::default();
+    let rect_ok = unsafe { GetWindowRect(target, &mut rect) }.is_ok();
+    let window_in_band = rect_ok && rect.top <= screen.y + EDGE_BAND_PX;
+    let in_band = crate::monitor::in_top_band(point.y, screen.y, EDGE_BAND_PX) || window_in_band;
     let edge_started = if mode.edge_enabled() && in_band {
         edge_since.or_else(|| Some(std::time::Instant::now()))
     } else if !in_band {

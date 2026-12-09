@@ -42,7 +42,7 @@ pub use crate::lifecycle::{is_running, request_quit};
 use crate::log::{log_line, set_enabled};
 use crate::nav::{end_nav, start_nav};
 use crate::osd::paint;
-use crate::picker::{picker_hit, show_picker, PICKER};
+use crate::picker::{hide_picker, picker_hit, PICKER};
 pub use crate::startup::set_startup;
 use crate::startup::{migrate_startup, refresh_startup_path};
 use crate::theme::{refresh_theme_icons, system_uses_light_theme, themed_icon};
@@ -447,18 +447,6 @@ pub fn run() -> Result<(), String> {
         }
     });
 
-    // وضع عرض تجريبي للشريط (تشخيص): WD2_DEMO=1
-    if std::env::var_os("WD2_DEMO").is_some() {
-        let (demo_lang, demo_reversed, demo_overlay) = STATE.with(|slot| {
-            let guard = slot.borrow();
-            match guard.as_ref() {
-                Some(state) => (state.lang, state.reversed, state.config.overlay.clone()),
-                None => (Lang::Ar, true, wd_core::config::OverlayConfig::default()),
-            }
-        });
-        show_picker(hwnd, hwnd, demo_lang, demo_reversed, &demo_overlay);
-    }
-
     // الاختصار: RegisterHotKey أولا، ثم الهوك الاحتياطي.
     let hotkey_enabled = STATE.with(|slot| {
         slot.borrow()
@@ -653,6 +641,26 @@ unsafe extern "system" fn wndproc(
             // لا ننهِ الجلسة هنا: ويندوز يرسل MOVESIZEEND أثناء إرجاع نافذة
             // مكبّرة (والزر ما زال مضغوطًا). المؤقّت هو من يقرر النهاية.
             log_line("drag end event (ignored; timer decides)");
+            // دفاع: جلسة عالقة بلا شريط بعد رفع الزر.
+            let reset = STATE.with(|slot| {
+                let mut guard = slot.borrow_mut();
+                let Some(state) = guard.as_mut() else {
+                    return false;
+                };
+                let stuck = state.drag.as_ref().is_some_and(|drag| !drag.shown);
+                if !stuck || left_button_down() {
+                    return false;
+                }
+                state.drag = None;
+                DRAG_ACTIVE.store(false, Ordering::SeqCst);
+                unsafe {
+                    let _ = KillTimer(state.hwnd, TIMER_TRACK);
+                }
+                true
+            });
+            if reset {
+                hide_picker();
+            }
             LRESULT(0)
         }
         WM_TIMER => {
