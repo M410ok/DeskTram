@@ -286,29 +286,14 @@ pub fn run() -> Result<(), String> {
     };
     // الاتجاهان يتشاركان المعدّلات، ولا يجوز أن يتساوى المفتاحان.
     if prev_spec.modifiers != next_spec.modifiers || prev_spec.vk == next_spec.vk {
-        let vk = if prev_spec.vk == next_spec.vk {
-            if next_spec.vk == 0x27 {
-                0x25
-            } else {
-                0x27
+        match repair_prev(next_spec, prev_spec, &config.hotkey.prev) {
+            Some((spec, text)) => {
+                prev_spec = spec;
+                config.hotkey.prev = text;
+                hotkey_fixed = true;
+                log_line("hotkey.prev repaired to next modifiers");
             }
-        } else {
-            prev_spec.vk
-        };
-        match arrow_name(vk) {
-            Some(name) => {
-                let text = format!("{}+{name}", combo_string(next_spec.modifiers));
-                if wd_hooks::HotkeySpec::parse(&text).is_ok() {
-                    prev_spec = wd_hooks::HotkeySpec {
-                        modifiers: next_spec.modifiers,
-                        vk,
-                    };
-                    config.hotkey.prev = text;
-                    hotkey_fixed = true;
-                    log_line("hotkey.prev repaired to next modifiers");
-                }
-            }
-            None => log_line("hotkey.prev uses a non-arrow key; modifiers kept as configured"),
+            None => log_line("hotkey.prev could not be repaired; check config"),
         }
     }
     NEXT_VK.store(next_spec.vk, Ordering::SeqCst);
@@ -958,5 +943,49 @@ pub(crate) fn show_hotkey_menu(hwnd: HWND) {
             HK_CTRL_SHIFT => apply_hotkey(hwnd, MOD_CONTROL.0 | MOD_SHIFT.0),
             _ => {}
         }
+    }
+}
+
+/// يوحّد معدّلات prev مع next؛ ويختار سهمًا معاكسًا عند تساوي المفتاح.
+fn repair_prev(
+    next_spec: wd_hooks::HotkeySpec,
+    prev_spec: wd_hooks::HotkeySpec,
+    prev_text: &str,
+) -> Option<(wd_hooks::HotkeySpec, String)> {
+    let (vk, key_text) = if prev_spec.vk == next_spec.vk {
+        let vk = if next_spec.vk == 0x27 { 0x25 } else { 0x27 };
+        (vk, arrow_name(vk)?.to_string())
+    } else {
+        (prev_spec.vk, prev_text.rsplit('+').next()?.to_string())
+    };
+    let text = format!("{}+{key_text}", combo_string(next_spec.modifiers));
+    let spec = wd_hooks::HotkeySpec::parse(&text).ok()?;
+    (spec.vk == vk).then_some((spec, text))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn spec(text: &str) -> wd_hooks::HotkeySpec {
+        wd_hooks::HotkeySpec::parse(text).expect("valid")
+    }
+
+    #[test]
+    fn repairs_prev_modifiers_for_a_letter_key() {
+        let next = spec("Win+Shift+Left");
+        let prev = spec("Alt+1");
+        let (fixed, text) = repair_prev(next, prev, "Alt+1").expect("repairable");
+        assert_eq!(fixed.modifiers, next.modifiers);
+        assert_eq!(fixed.vk, prev.vk);
+        assert_eq!(text, "Win+Shift+1");
+    }
+
+    #[test]
+    fn picks_opposite_arrow_when_keys_match() {
+        let next = spec("Alt+Right");
+        let (fixed, text) = repair_prev(next, next, "Alt+Right").expect("repairable");
+        assert_eq!(fixed.vk, 0x25);
+        assert_eq!(text, "Alt+Left");
     }
 }
