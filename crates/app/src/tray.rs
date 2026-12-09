@@ -1,15 +1,14 @@
 //! أيقونة التراي وقائمتها، والتشغيل التلقائي/المسؤول.
 
-use windows::core::{w, PCWSTR};
+use windows::core::PCWSTR;
 use windows::Win32::Foundation::{GetLastError, HWND, POINT};
 use windows::Win32::UI::Shell::{
     Shell_NotifyIconW, NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NOTIFYICONDATAW,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    AppendMenuW, CheckMenuItem, CreatePopupMenu, DestroyMenu, DestroyWindow, FindWindowW,
-    GetCursorPos, MessageBoxW, SetForegroundWindow, TrackPopupMenu, IDYES, MB_ICONINFORMATION,
-    MB_ICONWARNING, MB_OK, MB_RTLREADING, MB_YESNO, MF_CHECKED, MF_GRAYED, MF_STRING, TPM_NONOTIFY,
-    TPM_RETURNCMD,
+    AppendMenuW, CheckMenuItem, CreatePopupMenu, DestroyMenu, DestroyWindow, GetCursorPos,
+    MessageBoxW, SetForegroundWindow, TrackPopupMenu, IDYES, MB_ICONINFORMATION, MB_ICONWARNING,
+    MB_OK, MB_RTLREADING, MB_YESNO, MF_CHECKED, MF_GRAYED, MF_STRING, TPM_NONOTIFY, TPM_RETURNCMD,
 };
 
 use crate::app::{
@@ -226,17 +225,18 @@ fn toggle_startup(hwnd: HWND) {
     }
 }
 
-pub fn is_running() -> bool {
-    unsafe { FindWindowW(w!("DeskTram.Osd"), PCWSTR::null()) }.is_ok()
-}
-
 /// يطلب من النسخة العاملة الخروج.
 /// ينقل التطبيق إلى Program Files ويعيد تشغيله من هناك كمسؤول.
 pub fn show_message(text: &str) {
+    show_message_for(text, wd_core::locales::detect());
+}
+
+/// رسالة بترتيب قراءة حسب اللغة المطلوبة.
+pub fn show_message_for(text: &str, lang: Lang) {
     let title = wide("DeskTram");
     let body = wide(text);
     let mut flags = MB_OK | MB_ICONINFORMATION;
-    if wd_core::locales::detect() == Lang::Ar {
+    if lang == Lang::Ar {
         flags |= MB_RTLREADING;
     }
     unsafe {

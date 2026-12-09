@@ -38,7 +38,7 @@ use crate::hotkey::{
     combo_mods, combo_name, keyboard_hook, probe_free, HOOK_HWND, HOTKEY_LEFT_ID, HOTKEY_MODS,
     HOTKEY_RIGHT_ID, NEXT_VK, PREV_VK,
 };
-pub use crate::lifecycle::request_quit;
+pub use crate::lifecycle::{is_running, request_quit};
 use crate::log::{log_line, set_enabled};
 use crate::nav::{end_nav, start_nav};
 use crate::osd::paint;
@@ -47,7 +47,7 @@ pub use crate::startup::set_startup;
 use crate::startup::{migrate_startup, refresh_startup_path};
 use crate::theme::{refresh_theme_icons, system_uses_light_theme, themed_icon};
 use crate::tray::{add_tray_icon, current_strings, remove_tray_icon, show_about, show_menu};
-pub use crate::tray::{is_running, show_message};
+pub use crate::tray::{show_message, show_message_for};
 use crate::util::{ctrl_alt_down, cursor_position, left_button_down, wide};
 use wd_core::locales::{strings, Lang};
 use wd_core::{Config, VirtualDesktops};
@@ -200,7 +200,7 @@ pub fn run() -> Result<(), String> {
     let build = wd_core::builds::current_build();
     if wd_core::builds::profile_for(build).is_none() {
         let text = strings(lang);
-        show_message(&format!("{} (build {build})", text.unsupported_build));
+        show_message_for(&format!("{} (build {build})", text.unsupported_build), lang);
 
         log_line(&format!("unsupported build {build}"));
         return Ok(());
@@ -266,23 +266,26 @@ pub fn run() -> Result<(), String> {
     let hotkey_mods = combo_mods(&config.hotkey.next);
     let mut config = config;
     let mut hotkey_fixed = false;
+    let defaults = wd_core::config::HotkeyConfig::default();
     match wd_hooks::HotkeySpec::parse(&config.hotkey.next) {
         Ok(spec) => NEXT_VK.store(spec.vk, Ordering::SeqCst),
         Err(err) => {
-            log_line(&format!(
-                "invalid hotkey.next ({err}); using Win+Shift+Left"
-            ));
-            config.hotkey.next = "Win+Shift+Left".to_string();
+            log_line(&format!("invalid hotkey.next ({err}); using default"));
+            config.hotkey.next = defaults.next.clone();
+            if let Ok(spec) = wd_hooks::HotkeySpec::parse(&defaults.next) {
+                NEXT_VK.store(spec.vk, Ordering::SeqCst);
+            }
             hotkey_fixed = true;
         }
     }
     match wd_hooks::HotkeySpec::parse(&config.hotkey.prev) {
         Ok(spec) => PREV_VK.store(spec.vk, Ordering::SeqCst),
         Err(err) => {
-            log_line(&format!(
-                "invalid hotkey.prev ({err}); using Win+Shift+Right"
-            ));
-            config.hotkey.prev = "Win+Shift+Right".to_string();
+            log_line(&format!("invalid hotkey.prev ({err}); using default"));
+            config.hotkey.prev = defaults.prev.clone();
+            if let Ok(spec) = wd_hooks::HotkeySpec::parse(&defaults.prev) {
+                PREV_VK.store(spec.vk, Ordering::SeqCst);
+            }
             hotkey_fixed = true;
         }
     }
@@ -318,11 +321,11 @@ pub fn run() -> Result<(), String> {
     log_line(&format!(
         "hotkey {} free={}",
         combo_name(hotkey_mods),
-        probe_free(hwnd, hotkey_mods, NEXT_VK.load(Ordering::SeqCst))
+        hotkey_pair_free(hwnd, hotkey_mods)
     ));
     if first_run {
         let text = strings(lang);
-        let status = if probe_free(hwnd, hotkey_mods, NEXT_VK.load(Ordering::SeqCst)) {
+        let status = if hotkey_pair_free(hwnd, hotkey_mods) {
             text.hotkey_free
         } else {
             text.hotkey_reserved
@@ -469,7 +472,7 @@ pub fn run() -> Result<(), String> {
                 hwnd,
                 HOTKEY_LEFT_ID,
                 HOT_KEY_MODIFIERS(hotkey_mods),
-                VK_LEFT.0 as u32,
+                NEXT_VK.load(Ordering::SeqCst),
             )
         }
         .is_ok();
@@ -479,7 +482,7 @@ pub fn run() -> Result<(), String> {
                 hwnd,
                 HOTKEY_RIGHT_ID,
                 HOT_KEY_MODIFIERS(hotkey_mods),
-                VK_RIGHT.0 as u32,
+                PREV_VK.load(Ordering::SeqCst),
             )
         }
         .is_ok();
@@ -777,6 +780,11 @@ pub(crate) fn show_osd(state: &mut AppState, title: &str, subtitle: &str) {
 
 /* ------------------------------ M2: picker ------------------------------ */
 
+/// هل يمكن تسجيل زوج الأسهم (Left+Right) بهذه المعدّلات؟
+fn hotkey_pair_free(hwnd: HWND, mods: u32) -> bool {
+    probe_free(hwnd, mods, VK_LEFT.0 as u32) && probe_free(hwnd, mods, VK_RIGHT.0 as u32)
+}
+
 fn ensure_hook(state: &mut AppState) {
     if state.hook.is_some() {
         return;
@@ -886,7 +894,7 @@ pub(crate) fn show_hotkey_menu(hwnd: HWND) {
         for (id, name, mods) in presets {
             let status = if mods == current {
                 text.hotkey_current
-            } else if probe_free(hwnd, mods, 0x25) {
+            } else if hotkey_pair_free(hwnd, mods) {
                 text.hotkey_free
             } else {
                 text.hotkey_reserved

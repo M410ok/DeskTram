@@ -19,3 +19,7 @@ pub fn request_quit() -> bool {
         Err(_) => false,
     }
 }
+/// هل نسخة أخرى تعمل الآن؟ (نبحث عن نافذة اللافتة)
+pub fn is_running() -> bool {
+    unsafe { FindWindowW(w!("DeskTram.Osd"), PCWSTR::null()).is_ok() }
+}
