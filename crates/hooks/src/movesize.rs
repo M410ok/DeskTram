@@ -6,12 +6,9 @@
 
 use std::sync::mpsc::Sender;
 use std::sync::{Mutex, OnceLock};
-use std::time::Instant;
 
-use windows::Win32::Foundation::{HWND, POINT, RECT};
+use windows::Win32::Foundation::HWND;
 use windows::Win32::UI::Accessibility::{SetWinEventHook, UnhookWinEvent, HWINEVENTHOOK};
-use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_LBUTTON};
-use windows::Win32::UI::WindowsAndMessaging::GetCursorPos;
 
 pub const EVENT_MOVESIZESTART: u32 = 0x000A;
 pub const EVENT_MOVESIZEEND: u32 = 0x000B;
@@ -32,29 +29,6 @@ pub struct DragEvent {
     /// مقبض النافذة كعدد صحيح حتى يعبر القناة بين الخيوط.
     pub hwnd: isize,
     pub phase: DragPhase,
-}
-
-/// جلسة سحب واحدة.
-#[derive(Debug, Clone)]
-pub struct DragSession {
-    pub hwnd: HWND,
-    /// مستطيل النافذة لحظة بدء السحب (قبل أي Snap/تكبير).
-    pub start_rect: RECT,
-    pub started_at: Instant,
-}
-
-impl DragSession {
-    pub fn new(hwnd: HWND, start_rect: RECT) -> Self {
-        Self {
-            hwnd,
-            start_rect,
-            started_at: Instant::now(),
-        }
-    }
-
-    pub fn elapsed_ms(&self) -> u128 {
-        self.started_at.elapsed().as_millis()
-    }
 }
 
 /// مثبّت الهوك. يعيش ما دام التطبيق يعمل.
@@ -123,29 +97,4 @@ unsafe extern "system" fn callback(
             }
         }
     }
-}
-
-fn key_down(vk: i32) -> bool {
-    (unsafe { GetAsyncKeyState(vk) } as u16 & 0x8000) != 0
-}
-
-/// حالة `Win` و`Alt` الآن (لوضع التفعيل بالمعدّل).
-pub fn win_alt_down() -> (bool, bool) {
-    const VK_LWIN: i32 = 0x5B;
-    const VK_RWIN: i32 = 0x5C;
-    const VK_MENU: i32 = 0x12;
-    let win = key_down(VK_LWIN) || key_down(VK_RWIN);
-    (win, key_down(VK_MENU))
-}
-
-pub fn left_button_down() -> bool {
-    key_down(VK_LBUTTON.0 as i32)
-}
-
-pub fn cursor_pos() -> (i32, i32) {
-    let mut point = POINT::default();
-    unsafe {
-        let _ = GetCursorPos(&mut point);
-    }
-    (point.x, point.y)
 }

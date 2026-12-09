@@ -7,18 +7,15 @@ pub enum Lang {
 }
 
 pub struct Strings {
-    pub rtl: bool,
     pub app_name: &'static str,
     pub desktop_word: &'static str,
     pub no_desktop_left: &'static str,
     pub no_desktop_right: &'static str,
     pub cannot_move: &'static str,
     pub service_error: &'static str,
-    pub already_running: &'static str,
     pub startup_on: &'static str,
     pub startup_off: &'static str,
     pub menu_startup: &'static str,
-    pub menu_settings: &'static str,
     pub menu_logs: &'static str,
     pub menu_hotkey: &'static str,
     pub hotkey_free: &'static str,
@@ -39,13 +36,10 @@ pub struct Strings {
     pub about_text: &'static str,
     pub shortcuts: &'static str,
     pub tray_tip: &'static str,
-    pub overlay_hint: &'static str,
     pub unsupported_build: &'static str,
-    pub file_explorer: &'static str,
 }
 
 pub static AR: Strings = Strings {
-    rtl: true,
     app_name: "DeskTram",
     desktop_word: "سطح المكتب",
     no_desktop_left: "لا يوجد سطح مكتب على اليسار",
@@ -53,7 +47,6 @@ pub static AR: Strings = Strings {
     cannot_move: "لا يمكن نقل هذه النافذة",
     service_error:
         "تعذر الاتصال بخدمة أسطح المكتب في ويندوز. تأكد من أن مستكشف الملفات يعمل ثم أعد المحاولة.",
-    already_running: "الأداة تعمل بالفعل في الخلفية.",
     startup_on: "تم تفعيل التشغيل مع بدء ويندوز",
     startup_off: "تم إيقاف التشغيل مع بدء ويندوز",
     menu_startup: "التشغيل مع بدء ويندوز",
@@ -71,7 +64,6 @@ pub static AR: Strings = Strings {
     task_failed: "تعذّر تعديل التشغيل التلقائي كمسؤول. شغّل الأداة كمسؤول ثم حاول مجددًا.",
     mode_switch: "تنقّل",
     mode_move: "نقل",
-    menu_settings: "الإعدادات",
     menu_about: "عن الأداة",
     menu_exit: "خروج",
     about_title: "عن الأداة",
@@ -94,24 +86,19 @@ pub static AR: Strings = Strings {
    يفتح الشريط للانتقال بدون سحب\n\n\
 ملاحظة: في الواجهة العربية ينعكس اتجاه الأسهم (Left = السطح التالي).",
     tray_tip: "DeskTram - نقل النوافذ بين أسطح المكتب",
-    overlay_hint: "أفلت النافذة على سطح المكتب المطلوب",
     unsupported_build: "إصدار ويندوز لديك غير مدعوم في هذه النسخة.",
-    file_explorer: "مستكشف الملفات",
 };
 
 pub static EN: Strings = Strings {
-    rtl: false,
     app_name: "DeskTram",
     desktop_word: "Desktop",
     no_desktop_left: "No desktop to the left",
     no_desktop_right: "No desktop to the right",
     cannot_move: "This window cannot be moved",
     service_error: "Could not reach the Windows virtual desktop service. Make sure File Explorer is running.",
-    already_running: "DeskTram is already running in the background.",
     startup_on: "Enabled: start with Windows",
     startup_off: "Disabled: no longer starts with Windows",
     menu_startup: "Start with Windows",
-    menu_settings: "Settings",
     menu_logs: "Open log folder",
     menu_hotkey: "Change shortcut",
     hotkey_free: "available",
@@ -147,9 +134,7 @@ With the mouse:\n\n\
    Opens the picker without dragging\n\n\
 Note: in Arabic (RTL) the arrow direction is reversed (Left = next desktop).",
     tray_tip: "DeskTram - move windows between desktops",
-    overlay_hint: "Drop the window on a desktop",
     unsupported_build: "Your Windows build is not supported by this version.",
-    file_explorer: "File Explorer",
 };
 
 pub fn strings(lang: Lang) -> &'static Strings {

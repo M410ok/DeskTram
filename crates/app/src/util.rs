@@ -1,10 +1,7 @@
 //! دوال مساعدة صغيرة لا تعتمد على حالة التطبيق.
 
 use windows::Win32::Foundation::POINT;
-use windows::Win32::UI::Input::KeyboardAndMouse::{
-    GetAsyncKeyState, MOD_ALT, MOD_CONTROL, MOD_SHIFT, MOD_WIN, VK_LBUTTON, VK_LWIN, VK_MENU,
-    VK_RWIN, VK_SHIFT,
-};
+use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_LBUTTON, VK_MENU};
 use windows::Win32::UI::WindowsAndMessaging::GetCursorPos;
 
 /// يحوّل نصًا إلى UTF-16 منتهٍ بصفر (لتعديلات واجهات ويندوز).
@@ -45,18 +42,6 @@ pub(crate) fn now_ms() -> u64 {
 /// حالة مفتاح (مضغوط الآن).
 pub(crate) fn key_down(vk: i32) -> bool {
     (unsafe { GetAsyncKeyState(vk) } as u16 & 0x8000) != 0
-}
-
-/// هل المعدّلات المطلوبة مضغوطة الآن؟
-pub(crate) fn mods_down(mask: u32) -> bool {
-    let alt = key_down(VK_MENU.0 as i32);
-    let ctrl = key_down(0x11);
-    let shift = key_down(VK_SHIFT.0 as i32);
-    let win = key_down(VK_LWIN.0 as i32) || key_down(VK_RWIN.0 as i32);
-    (mask & MOD_ALT.0 == 0 || alt)
-        && (mask & MOD_CONTROL.0 == 0 || ctrl)
-        && (mask & MOD_SHIFT.0 == 0 || shift)
-        && (mask & MOD_WIN.0 == 0 || win)
 }
 
 /// هل Ctrl+Alt مضغوطان معًا؟

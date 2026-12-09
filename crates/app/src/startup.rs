@@ -155,7 +155,3 @@ pub fn set_startup(enabled: bool) -> Result<(), String> {
         disable_startup()
     }
 }
-
-pub fn startup_enabled() -> bool {
-    is_startup_enabled()
-}

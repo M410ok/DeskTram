@@ -47,7 +47,7 @@ app  ──▶ ui ──▶ core
 
 ## 6. المسار الكامل: نقل بالسحب
 
-1. `MOVESIZESTART(hwnd)` → `DragSession { hwnd, start_rect, armed_at }`.
+1. `MOVESIZESTART(hwnd)` → بدء جلسة سحب.
 2. تأكيد أن السحب من شريط العنوان (`WM_NCHITTEST == HTCAPTION`) وليس تغيير حجم.
 3. المؤقّت يقرأ `GetCursorPos`:
    - وضع الحافة: المؤشر داخل الشريط العلوي (8px) لمدة ≥ 400ms.
@@ -82,7 +82,7 @@ app  ──▶ ui ──▶ core
 
 - `locales::detect()` عبر `GetUserDefaultUILanguage`، مع fallback إلى `PreferredUILanguages`.
 - `Strings` struct فيه كل النصوص؛ `ar.rs` و`en.rs` (أو JSON مضمّن).
-- `rtl = strings.rtl` يغيّر: ترتيب خلايا الـOverlay، اتجاه القوائم، محاذاة النصوص.
+- ترتيب خلايا الـOverlay يتبع إعداد `arrows` (`auto` يُشتق من اللغة)، وليس `strings.rtl`.
 
 ## 10. الأمان وAV
 
