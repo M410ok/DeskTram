@@ -56,11 +56,31 @@ pub(crate) unsafe extern "system" fn keyboard_hook(
     CallNextHookEx(None, code, wparam, lparam)
 }
 
-/// معدّلات الاختصار من نص مثل `Win+Shift+Left` (وبديل افتراضي).
-pub(crate) fn combo_mods(text: &str) -> u32 {
-    wd_hooks::HotkeySpec::parse(text)
-        .map(|spec| spec.modifiers)
-        .unwrap_or(MOD_WIN.0 | MOD_SHIFT.0)
+/// نص معدّلات قابل للتحليل (لإعادة توليد اختصار).
+pub(crate) fn combo_string(mods: u32) -> String {
+    let mut parts = Vec::new();
+    if mods & MOD_WIN.0 != 0 {
+        parts.push("Win");
+    }
+    if mods & MOD_CONTROL.0 != 0 {
+        parts.push("Ctrl");
+    }
+    if mods & MOD_ALT.0 != 0 {
+        parts.push("Alt");
+    }
+    if mods & MOD_SHIFT.0 != 0 {
+        parts.push("Shift");
+    }
+    parts.join("+")
+}
+
+/// اسم السهم إن كان المفتاح سهمًا.
+pub(crate) fn arrow_name(vk: u32) -> Option<&'static str> {
+    match vk {
+        0x25 => Some("Left"),
+        0x27 => Some("Right"),
+        _ => None,
+    }
 }
 
 /// اسم مقروء للمعدّلات.
@@ -86,4 +106,22 @@ pub(crate) fn probe_free(hwnd: HWND, mods: u32, vk: u32) -> bool {
         }
     }
     ok
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn combo_string_roundtrips() {
+        for mods in [
+            MOD_WIN.0 | MOD_SHIFT.0,
+            MOD_CONTROL.0 | MOD_ALT.0,
+            MOD_ALT.0,
+            MOD_CONTROL.0 | MOD_SHIFT.0,
+        ] {
+            let text = format!("{}+Left", combo_string(mods));
+            let spec = wd_hooks::HotkeySpec::parse(&text).expect("valid combo");
+            assert_eq!(spec.modifiers, mods);
+        }
+    }
 }

@@ -35,8 +35,8 @@ use windows::Win32::UI::HiDpi::{
 use crate::drag::{start_drag, track_tick, win_event_proc};
 use crate::elevate::{elevated_task_enabled, is_admin, set_elevated_task, tune_elevated_task};
 use crate::hotkey::{
-    combo_name, keyboard_hook, probe_free, HOOK_HWND, HOTKEY_LEFT_ID, HOTKEY_MODS, HOTKEY_RIGHT_ID,
-    NEXT_VK, PREV_VK,
+    arrow_name, combo_name, combo_string, keyboard_hook, probe_free, HOOK_HWND, HOTKEY_LEFT_ID,
+    HOTKEY_MODS, HOTKEY_RIGHT_ID, NEXT_VK, PREV_VK,
 };
 pub use crate::lifecycle::{is_running, request_quit};
 use crate::log::{log_line, set_enabled};
@@ -284,25 +284,32 @@ pub fn run() -> Result<(), String> {
             wd_hooks::HotkeySpec::parse(&defaults.prev).expect("default hotkey is valid")
         }
     };
-    // الاتجاهان يتشاركان المعدّلات؛ اختلافها يُصلح إلى معدّلات next مع Right.
-    if prev_spec.modifiers != next_spec.modifiers {
-        log_line("hotkey.prev modifiers differ; reset to next modifiers + Right");
-        prev_spec = wd_hooks::HotkeySpec {
-            modifiers: next_spec.modifiers,
-            vk: 0x27,
+    // الاتجاهان يتشاركان المعدّلات، ولا يجوز أن يتساوى المفتاحان.
+    if prev_spec.modifiers != next_spec.modifiers || prev_spec.vk == next_spec.vk {
+        let vk = if prev_spec.vk == next_spec.vk {
+            if next_spec.vk == 0x27 {
+                0x25
+            } else {
+                0x27
+            }
+        } else {
+            prev_spec.vk
         };
-        config.hotkey.prev = format!("{}+Right", combo_name(next_spec.modifiers));
-        hotkey_fixed = true;
-    }
-    // مفتاحان متطابقان يلغيان التسجيل؛ أعد prev إلى Right.
-    if next_spec.vk == prev_spec.vk {
-        log_line("hotkey.next and prev share a key; prev reset to Right");
-        prev_spec = wd_hooks::HotkeySpec {
-            modifiers: next_spec.modifiers,
-            vk: 0x27,
-        };
-        config.hotkey.prev = format!("{}+Right", combo_name(next_spec.modifiers));
-        hotkey_fixed = true;
+        match arrow_name(vk) {
+            Some(name) => {
+                let text = format!("{}+{name}", combo_string(next_spec.modifiers));
+                if wd_hooks::HotkeySpec::parse(&text).is_ok() {
+                    prev_spec = wd_hooks::HotkeySpec {
+                        modifiers: next_spec.modifiers,
+                        vk,
+                    };
+                    config.hotkey.prev = text;
+                    hotkey_fixed = true;
+                    log_line("hotkey.prev repaired to next modifiers");
+                }
+            }
+            None => log_line("hotkey.prev uses a non-arrow key; modifiers kept as configured"),
+        }
     }
     NEXT_VK.store(next_spec.vk, Ordering::SeqCst);
     PREV_VK.store(prev_spec.vk, Ordering::SeqCst);
