@@ -112,7 +112,8 @@ impl Config {
         let path = Self::path();
         if !path.exists() {
             if let Ok(text) = std::fs::read_to_string(Self::legacy_path()) {
-                if let Ok(config) = serde_json::from_str::<Self>(&text) {
+                if let Ok(mut config) = serde_json::from_str::<Self>(&text) {
+                    config.clamp();
                     let _ = config.save();
                     return config;
                 }
@@ -121,13 +122,25 @@ impl Config {
         let Ok(text) = std::fs::read_to_string(&path) else {
             return Self::default();
         };
-        match serde_json::from_str(&text) {
-            Ok(config) => config,
+        match serde_json::from_str::<Self>(&text) {
+            Ok(mut config) => {
+                config.clamp();
+                config
+            }
             Err(_) => {
                 let _ = std::fs::rename(&path, path.with_extension("json.bak"));
                 Self::default()
             }
         }
+    }
+
+    /// يقصّ القيم الرقمية إلى النطاقات الموثّقة.
+    fn clamp(&mut self) {
+        self.osd.duration_ms = self.osd.duration_ms.clamp(400, 8000);
+        self.overlay.edge_dwell_ms = self.overlay.edge_dwell_ms.clamp(100, 2000);
+        self.overlay.top_offset_px = self.overlay.top_offset_px.clamp(64, 160);
+        self.overlay.cell_width = self.overlay.cell_width.clamp(120, 260);
+        self.overlay.cell_height = self.overlay.cell_height.clamp(90, 180);
     }
 
     pub fn save(&self) -> std::io::Result<()> {
@@ -139,5 +152,37 @@ impl Config {
         let tmp = path.with_extension("json.tmp");
         std::fs::write(&tmp, text)?;
         std::fs::rename(tmp, path)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn default_config_is_unchanged_by_clamp() {
+        let mut config = Config::default();
+        config.clamp();
+        assert_eq!(config.osd.duration_ms, 1300);
+        assert_eq!(config.overlay.edge_dwell_ms, 400);
+        assert_eq!(config.overlay.top_offset_px, 96);
+        assert_eq!(config.overlay.cell_width, 180);
+        assert_eq!(config.overlay.cell_height, 120);
+    }
+
+    #[test]
+    fn out_of_range_values_clamp_to_bounds() {
+        let mut config = Config::default();
+        config.osd.duration_ms = 100;
+        config.overlay.edge_dwell_ms = 9000;
+        config.overlay.top_offset_px = 0;
+        config.overlay.cell_width = 500;
+        config.overlay.cell_height = 1;
+        config.clamp();
+        assert_eq!(config.osd.duration_ms, 400);
+        assert_eq!(config.overlay.edge_dwell_ms, 2000);
+        assert_eq!(config.overlay.top_offset_px, 64);
+        assert_eq!(config.overlay.cell_width, 260);
+        assert_eq!(config.overlay.cell_height, 90);
     }
 }

@@ -1,17 +1,7 @@
 //! جدول إصدارات ويندوز المدعومة.
 //!
-//! كل إصدار يختلف في IID الخاص بـ `IVirtualDesktopManagerInternal`، وIID الخاص
-//! بـ `IVirtualDesktop`، وأرقام الدوال داخل vtable. الأرقام هنا مطلقة:
-//! 0 = QueryInterface، 1 = AddRef، 2 = Release.
-
-/// أرقام الدوال داخل `IVirtualDesktopManagerInternal`.
-#[derive(Debug, Clone, Copy)]
-pub struct VtblSlots {
-    pub move_view_to_desktop: usize,
-    pub get_current_desktop: usize,
-    pub get_desktops: usize,
-    pub switch_desktop: usize,
-}
+//! كل إصدار يختلف في IID الخاص بـ `IVirtualDesktopManagerInternal` وIID الخاص
+//! بـ `IVirtualDesktop`.
 
 #[derive(Debug, Clone, Copy)]
 pub struct BuildProfile {
@@ -22,7 +12,6 @@ pub struct BuildProfile {
     pub iid_manager_internal: u128,
     pub iid_desktop: u128,
     pub iid_view_collection: u128,
-    pub slots: VtblSlots,
 }
 
 const IID_VIEW_COLLECTION: u128 = 0x1841_C6D7_4F9D_42C0_AF41_8747538F10E5;
@@ -35,12 +24,6 @@ pub const WIN10_22H2: BuildProfile = BuildProfile {
     iid_manager_internal: 0xF315_74D6_B682_4CDC_BD56_1827860ABEC6,
     iid_desktop: 0xFF72_FFDD_BE7E_43FC_9C03_AD81681E88E4,
     iid_view_collection: IID_VIEW_COLLECTION,
-    slots: VtblSlots {
-        move_view_to_desktop: 4,
-        get_current_desktop: 6,
-        get_desktops: 7,
-        switch_desktop: 9,
-    },
 };
 
 /// Windows 11 24H2 / 25H2 / 26H2 (26100+).
@@ -53,12 +36,6 @@ pub const WIN11_24H2_PLUS: BuildProfile = BuildProfile {
     iid_manager_internal: 0x53F5_CA0B_158F_4124_900C_057158060B27,
     iid_desktop: 0x3F07_F4BE_B107_441A_AF0F_39D82529072C,
     iid_view_collection: IID_VIEW_COLLECTION,
-    slots: VtblSlots {
-        move_view_to_desktop: 4,
-        get_current_desktop: 6,
-        get_desktops: 7,
-        switch_desktop: 9,
-    },
 };
 
 pub const SUPPORTED: &[BuildProfile] = &[WIN10_22H2, WIN11_24H2_PLUS];

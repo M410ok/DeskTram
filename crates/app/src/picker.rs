@@ -57,6 +57,7 @@ pub(crate) fn show_picker(
     osd: HWND,
     _target: HWND,
     lang: Lang,
+    reversed: bool,
     overlay: &wd_core::config::OverlayConfig,
 ) {
     log_line("show_picker entered");
@@ -75,7 +76,7 @@ pub(crate) fn show_picker(
     scaled.cell_height = overlay.cell_height * percent / 100;
     scaled.top_offset_px = overlay.top_offset_px * percent / 100;
     log_line(&format!("picker count={count} current={current:?}"));
-    let layout = wd_ui::layout(count, lang == Lang::Ar, screen, &scaled);
+    let layout = wd_ui::layout(count, reversed, screen, &scaled);
     let text = strings(lang);
     let names: Vec<String> = (0..count)
         .map(|index| format!("{} {}", text.desktop_word, index + 1))

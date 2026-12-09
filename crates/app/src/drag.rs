@@ -133,10 +133,21 @@ pub(crate) fn track_tick() {
             drag.canceled,
             state.config.overlay.clone(),
             state.lang,
+            state.reversed,
         ))
     });
-    let Some((osd, target, start_rect, shown, hover, edge_since, canceled, overlay, lang)) =
-        snapshot
+    let Some((
+        osd,
+        target,
+        start_rect,
+        shown,
+        hover,
+        edge_since,
+        canceled,
+        overlay,
+        lang,
+        reversed,
+    )) = snapshot
     else {
         return;
     };
@@ -198,7 +209,7 @@ pub(crate) fn track_tick() {
 
     let mut now_shown = shown;
     if !shown && !canceled && !escape_down && (dwell_done || modifier_done) {
-        show_picker(osd, target, lang, &overlay);
+        show_picker(osd, target, lang, reversed, &overlay);
         now_shown = true;
     }
 
@@ -209,7 +220,7 @@ pub(crate) fn track_tick() {
             view.mon_x != screen.x || view.mon_y != screen.y
         });
         if stale {
-            show_picker(osd, target, lang, &overlay);
+            show_picker(osd, target, lang, reversed, &overlay);
         }
     }
 

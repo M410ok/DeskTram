@@ -20,18 +20,18 @@ pub(crate) fn start_nav(osd: HWND) {
     if PICKER.with(|picker| picker.borrow().visible) {
         return;
     }
-    let (lang, overlay) = STATE.with(|slot| {
+    let (lang, reversed, overlay) = STATE.with(|slot| {
         let guard = slot.borrow();
         match guard.as_ref() {
-            Some(state) => (state.lang, state.config.overlay.clone()),
-            None => (Lang::Ar, wd_core::config::OverlayConfig::default()),
+            Some(state) => (state.lang, state.reversed, state.config.overlay.clone()),
+            None => (Lang::Ar, true, wd_core::config::OverlayConfig::default()),
         }
     });
     NAV_ACTIVE.store(true, Ordering::SeqCst);
     NAV_BUTTON_PREV.store(false, Ordering::SeqCst);
     NAV_STARTED_MS.store(now_ms(), Ordering::SeqCst);
     log_line("nav picker opened");
-    show_picker(osd, osd, lang, &overlay);
+    show_picker(osd, osd, lang, reversed, &overlay);
     unsafe {
         let _ = SetTimer(osd, TIMER_TRACK, TRACK_MS, None);
     }

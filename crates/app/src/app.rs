@@ -17,14 +17,14 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CheckMenuItem, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu,
-    DispatchMessageW, GetCursorPos, GetMessageW, KillTimer, PostMessageW, PostQuitMessage,
-    RegisterClassW, RegisterWindowMessageW, SetForegroundWindow, SetTimer, SetWindowPos,
-    SetWindowsHookExW, ShowWindow, TrackPopupMenu, TranslateMessage, UnhookWindowsHookEx,
-    CS_HREDRAW, CS_VREDRAW, CW_USEDEFAULT, HHOOK, HWND_TOPMOST, MF_CHECKED, MF_STRING, MSG,
-    SWP_NOACTIVATE, SWP_SHOWWINDOW, SW_HIDE, SW_SHOWNOACTIVATE, TPM_NONOTIFY, TPM_RETURNCMD,
-    WH_KEYBOARD_LL, WM_APP, WM_DESTROY, WM_HOTKEY, WM_LBUTTONDBLCLK, WM_LBUTTONUP, WM_PAINT,
-    WM_RBUTTONUP, WM_SETTINGCHANGE, WM_TIMER, WNDCLASSW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
-    WS_EX_TOPMOST, WS_POPUP,
+    DispatchMessageW, FindWindowW, GetCursorPos, GetMessageW, KillTimer, LoadCursorW, PostMessageW,
+    PostQuitMessage, RegisterClassW, RegisterWindowMessageW, SetCursor, SetForegroundWindow,
+    SetTimer, SetWindowPos, SetWindowsHookExW, ShowWindow, TrackPopupMenu, TranslateMessage,
+    UnhookWindowsHookEx, CS_HREDRAW, CS_VREDRAW, CW_USEDEFAULT, HHOOK, HWND_TOPMOST, IDC_ARROW,
+    MF_CHECKED, MF_STRING, MSG, SWP_NOACTIVATE, SWP_SHOWWINDOW, SW_HIDE, SW_SHOWNOACTIVATE,
+    TPM_NONOTIFY, TPM_RETURNCMD, WH_KEYBOARD_LL, WM_APP, WM_DESTROY, WM_HOTKEY, WM_LBUTTONDBLCLK,
+    WM_LBUTTONUP, WM_PAINT, WM_RBUTTONUP, WM_SETCURSOR, WM_SETTINGCHANGE, WM_TIMER, WNDCLASSW,
+    WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
 };
 
 use windows::Win32::UI::Accessibility::{SetWinEventHook, UnhookWinEvent, HWINEVENTHOOK};
@@ -234,6 +234,8 @@ pub fn run() -> Result<(), String> {
         lpfnWndProc: Some(wndproc),
         hInstance: HINSTANCE(instance.0),
         hIcon: themed_icon(),
+        // مؤشر صنف صريح: NULL جعل ويندوز يعرض مؤشر الانتظار فوق الشريط واللافتة.
+        hCursor: unsafe { LoadCursorW(None, IDC_ARROW) }.unwrap_or_default(),
         lpszClassName: class_name,
         ..Default::default()
     };
@@ -447,14 +449,14 @@ pub fn run() -> Result<(), String> {
 
     // وضع عرض تجريبي للشريط (تشخيص): WD2_DEMO=1
     if std::env::var_os("WD2_DEMO").is_some() {
-        let (demo_lang, demo_overlay) = STATE.with(|slot| {
+        let (demo_lang, demo_reversed, demo_overlay) = STATE.with(|slot| {
             let guard = slot.borrow();
             match guard.as_ref() {
-                Some(state) => (state.lang, state.config.overlay.clone()),
-                None => (Lang::Ar, wd_core::config::OverlayConfig::default()),
+                Some(state) => (state.lang, state.reversed, state.config.overlay.clone()),
+                None => (Lang::Ar, true, wd_core::config::OverlayConfig::default()),
             }
         });
-        show_picker(hwnd, hwnd, demo_lang, &demo_overlay);
+        show_picker(hwnd, hwnd, demo_lang, demo_reversed, &demo_overlay);
     }
 
     // الاختصار: RegisterHotKey أولا، ثم الهوك الاحتياطي.
@@ -555,11 +557,35 @@ pub fn run() -> Result<(), String> {
 
 fn open_desktops() -> Result<VirtualDesktops, String> {
     let mut last_error = String::new();
-    for _ in 0..10 {
+    // لا تحاول COM قبل جاهزية الشل: عند تسجيل الدخول يفشل الاتصال ويظهر حوار الخطأ.
+    let shell_deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    loop {
+        if unsafe { FindWindowW(w!("Shell_TrayWnd"), PCWSTR::null()) }.is_ok() {
+            break;
+        }
+        if std::time::Instant::now() >= shell_deadline {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(300));
+    }
+    let mut first_failure = true;
+    let mut first_ready_failure = true;
+    for attempt in 1..=10 {
+        let ready = unsafe { FindWindowW(w!("Shell_TrayWnd"), PCWSTR::null()) }.is_ok();
         match VirtualDesktops::open() {
             Ok(desktop) => return Ok(desktop),
             Err(err) => {
                 last_error = err.to_string();
+                // سطران أو ثلاثة كحد أقصى بدل سطر لكل محاولة.
+                if first_failure || (ready && first_ready_failure) || attempt == 10 {
+                    log_line(&format!(
+                        "desktop open attempt {attempt}: shell_ready={ready} err={last_error}"
+                    ));
+                    first_failure = false;
+                    if ready {
+                        first_ready_failure = false;
+                    }
+                }
                 std::thread::sleep(std::time::Duration::from_millis(300));
             }
         }
@@ -662,6 +688,12 @@ unsafe extern "system" fn wndproc(
                 end_nav();
             }
             LRESULT(0)
+        }
+        WM_SETCURSOR => {
+            unsafe {
+                SetCursor(LoadCursorW(None, IDC_ARROW).unwrap_or_default());
+            }
+            LRESULT(1)
         }
         WM_SETTINGCHANGE => {
             refresh_theme_icons(hwnd);
