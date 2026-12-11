@@ -102,6 +102,8 @@ pub(crate) static DRAG_ACTIVE: AtomicBool = AtomicBool::new(false);
 /// شريط التنقّل (بدون سحب) مفتوح.
 pub(crate) static NAV_ACTIVE: AtomicBool = AtomicBool::new(false);
 pub(crate) static NAV_HWND: AtomicIsize = AtomicIsize::new(0);
+/// هل فُتح شريط التنقّل بتمرير الماوس (لا بـCtrl+Alt)؟
+pub(crate) static NAV_VIA_HOVER: AtomicBool = AtomicBool::new(false);
 /// رسالة "TaskbarCreated" (تُرسل بعد إعادة تشغيل Explorer).
 static TASKBAR_CREATED: AtomicU64 = AtomicU64::new(0);
 pub(crate) static NAV_BUTTON_PREV: AtomicBool = AtomicBool::new(false);
@@ -414,6 +416,7 @@ pub fn run() -> Result<(), String> {
                 continue;
             }
             let mut open = false;
+            let mut via_hover = false;
             if ctrl_alt_down() && !left_button_down() {
                 held += 40;
                 edge_held = 0;
@@ -428,6 +431,7 @@ pub fn run() -> Result<(), String> {
                     if edge_held >= EDGE_DWELL_MS.load(Ordering::SeqCst) {
                         edge_held = 0;
                         open = true;
+                        via_hover = true;
                     }
                 } else {
                     edge_held = 0;
@@ -441,7 +445,12 @@ pub fn run() -> Result<(), String> {
                     continue;
                 }
                 unsafe {
-                    let _ = PostMessageW(HWND(target as *mut _), WM_NAV_SHOW, WPARAM(0), LPARAM(0));
+                    let _ = PostMessageW(
+                        HWND(target as *mut _),
+                        WM_NAV_SHOW,
+                        WPARAM(via_hover as usize),
+                        LPARAM(0),
+                    );
                 }
                 std::thread::sleep(std::time::Duration::from_millis(500));
             }
@@ -634,7 +643,7 @@ unsafe extern "system" fn wndproc(
         }
         WM_NAV_SHOW => {
             if !DRAG_ACTIVE.load(Ordering::SeqCst) {
-                start_nav(hwnd);
+                start_nav(hwnd, wparam.0 == 1);
             }
             LRESULT(0)
         }

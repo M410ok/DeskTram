@@ -9,14 +9,14 @@ use windows::Win32::UI::WindowsAndMessaging::GetCursorPos;
 use windows::Win32::UI::WindowsAndMessaging::{KillTimer, SetTimer};
 
 use crate::app::{
-    NAV_ACTIVE, NAV_BUTTON_PREV, NAV_HWND, NAV_STARTED_MS, NAV_SUPPRESS, NAV_TIMEOUT_MS, STATE,
-    TIMER_NAV, TRACK_MS,
+    NAV_ACTIVE, NAV_BUTTON_PREV, NAV_HWND, NAV_STARTED_MS, NAV_SUPPRESS, NAV_TIMEOUT_MS,
+    NAV_VIA_HOVER, STATE, TIMER_NAV, TRACK_MS,
 };
 use crate::log::log_line;
 use crate::picker::{hide_picker, picker_hit, show_picker, PICKER};
-use crate::util::{left_button_down, now_ms};
+use crate::util::{ctrl_alt_down, left_button_down, now_ms};
 use wd_core::locales::Lang;
-pub(crate) fn start_nav(osd: HWND) {
+pub(crate) fn start_nav(osd: HWND, via_hover: bool) {
     if PICKER.with(|picker| picker.borrow().visible) {
         return;
     }
@@ -28,6 +28,7 @@ pub(crate) fn start_nav(osd: HWND) {
         }
     });
     NAV_ACTIVE.store(true, Ordering::SeqCst);
+    NAV_VIA_HOVER.store(via_hover, Ordering::SeqCst);
     NAV_BUTTON_PREV.store(false, Ordering::SeqCst);
     NAV_STARTED_MS.store(now_ms(), Ordering::SeqCst);
     log_line("nav picker opened");
@@ -48,6 +49,15 @@ pub(crate) fn end_nav() {
             let _ = KillTimer(HWND(osd as *mut _), TIMER_NAV);
         }
     }
+}
+
+fn nav_commit(index: u32) {
+    log_line(&format!("nav switch -> desktop {index}"));
+    STATE.with(|slot| {
+        if let Some(state) = slot.borrow().as_ref() {
+            let _ = state.desktop.switch_to(index);
+        }
+    });
 }
 
 pub(crate) fn nav_tick() {
@@ -74,37 +84,49 @@ pub(crate) fn nav_tick() {
         return;
     }
 
-    // إلغاء تلقائي إذا خرج المؤشر من منطقة الشريط الموسّعة.
-    let (strip, screen_y) = PICKER.with(|picker| {
-        let view = picker.borrow();
-        let strip = view
-            .cells
-            .iter()
-            .fold(None::<(i32, i32, i32, i32)>, |acc, cell| {
-                Some(match acc {
-                    Some((l, t, r, b)) => (
-                        l.min(cell.left),
-                        t.min(cell.top),
-                        r.max(cell.right),
-                        b.max(cell.bottom),
-                    ),
-                    None => (cell.left, cell.top, cell.right, cell.bottom),
-                })
-            });
-        (strip, crate::monitor::at_cursor().0.y)
-    });
-    if let Some((left, top, right, bottom)) = strip {
-        let margin = (top - screen_y).max(24);
-        let zone_top = (top - margin).max(screen_y);
-        if point.x < left - margin
-            || point.x > right + margin
-            || point.y < zone_top
-            || point.y > bottom + margin
-        {
-            log_line("nav cancel: cursor left zone");
-            end_nav();
-            return;
+    // إلغاء تلقائي إذا خرج المؤشر من منطقة الشريط الموسّعة (وضع التمرير فقط).
+    if NAV_VIA_HOVER.load(Ordering::SeqCst) {
+        let (strip, screen_y) = PICKER.with(|picker| {
+            let view = picker.borrow();
+            let strip = view
+                .cells
+                .iter()
+                .fold(None::<(i32, i32, i32, i32)>, |acc, cell| {
+                    Some(match acc {
+                        Some((l, t, r, b)) => (
+                            l.min(cell.left),
+                            t.min(cell.top),
+                            r.max(cell.right),
+                            b.max(cell.bottom),
+                        ),
+                        None => (cell.left, cell.top, cell.right, cell.bottom),
+                    })
+                });
+            (strip, crate::monitor::at_cursor().0.y)
+        });
+        if let Some((left, top, right, bottom)) = strip {
+            let margin = (top - screen_y).max(24);
+            let zone_top = (top - margin).max(screen_y);
+            if point.x < left - margin
+                || point.x > right + margin
+                || point.y < zone_top
+                || point.y > bottom + margin
+            {
+                log_line("nav cancel: cursor left zone");
+                end_nav();
+                return;
+            }
         }
+    }
+
+    // وضع Ctrl+Alt: رفع المفاتيح ينفّذ الخلية تحت المؤشر أو يلغي.
+    if !NAV_VIA_HOVER.load(Ordering::SeqCst) && !ctrl_alt_down() {
+        match hover {
+            Some(index) => nav_commit(index),
+            None => log_line("nav cancel: hotkey released"),
+        }
+        end_nav();
+        return;
     }
 
     // انتهت المهلة.
@@ -123,12 +145,7 @@ pub(crate) fn nav_tick() {
             PICKER.with(|picker| picker.borrow().cells.len())
         ));
         if let Some(index) = hover {
-            log_line(&format!("nav switch -> desktop {index}"));
-            STATE.with(|slot| {
-                if let Some(state) = slot.borrow().as_ref() {
-                    let _ = state.desktop.switch_to(index);
-                }
-            });
+            nav_commit(index);
         } else {
             log_line("nav cancel: click outside");
         }
