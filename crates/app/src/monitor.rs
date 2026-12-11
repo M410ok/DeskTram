@@ -1,5 +1,6 @@
 //! الشاشة الحالية وDPI الخاص بها.
 
+use windows::Win32::Foundation::HWND;
 use windows::Win32::Graphics::Gdi::{
     GetMonitorInfoW, MonitorFromPoint, MonitorFromWindow, HMONITOR, MONITORINFO,
     MONITOR_DEFAULTTONEAREST,
@@ -26,6 +27,12 @@ pub(crate) fn at_cursor() -> (wd_ui::overlay::Screen, u32) {
 /// شاشة النافذة الأمامية وDPI الخاص بها.
 pub(crate) fn of_foreground() -> (wd_ui::overlay::Screen, u32) {
     let hwnd = unsafe { GetForegroundWindow() };
+    let monitor = unsafe { MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST) };
+    screen_of(monitor)
+}
+
+/// شاشة النافذة وDPI الخاص بها.
+pub(crate) fn of_window(hwnd: HWND) -> (wd_ui::overlay::Screen, u32) {
     let monitor = unsafe { MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST) };
     screen_of(monitor)
 }

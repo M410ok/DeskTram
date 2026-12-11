@@ -40,7 +40,7 @@ use crate::hotkey::{
 };
 pub use crate::lifecycle::{is_running, request_quit};
 use crate::log::{log_line, set_enabled};
-use crate::nav::{end_nav, start_nav};
+use crate::nav::{end_nav, nav_tick, start_nav};
 use crate::osd::paint;
 use crate::picker::{hide_picker, picker_hit, PICKER};
 pub use crate::startup::set_startup;
@@ -55,7 +55,8 @@ use wd_core::{Config, VirtualDesktops};
 pub(crate) const WM_TRAY: u32 = WM_APP + 1;
 pub(crate) const TIMER_OSD: usize = 1;
 pub(crate) const TIMER_TRACK: usize = 2;
-const TIMER_TRAY: usize = 3;
+pub(crate) const TIMER_NAV: usize = 3;
+const TIMER_TRAY: usize = 4;
 
 pub(crate) const WM_DRAG_START: u32 = WM_APP + 6;
 pub(crate) const WM_DRAG_END: u32 = WM_APP + 7;
@@ -217,10 +218,6 @@ pub fn run() -> Result<(), String> {
         // طبّق إعدادات البطارية/المهلة على مهمة قديمة أُنشئت قبل الإصلاح.
         tune_elevated_task();
     }
-    let desktop = open_desktops().map_err(|err| {
-        log_line(&format!("virtual desktop service error: {err}"));
-        strings(lang).service_error.to_string()
-    })?;
 
     let instance = unsafe { GetModuleHandleW(None) }.map_err(|err| err.to_string())?;
 
@@ -292,6 +289,11 @@ pub fn run() -> Result<(), String> {
         log_line("hotkeys normalized");
     }
     HOTKEY_MODS.store(hotkey_mods as isize, Ordering::SeqCst);
+
+    let desktop = open_desktops().map_err(|err| {
+        log_line(&format!("virtual desktop service error: {err}"));
+        strings(lang).service_error.to_string()
+    })?;
 
     STATE.with(|slot| {
         *slot.borrow_mut() = Some(AppState {
@@ -666,6 +668,10 @@ unsafe extern "system" fn wndproc(
         WM_TIMER => {
             if wparam.0 == TIMER_TRACK {
                 track_tick();
+                return LRESULT(0);
+            }
+            if wparam.0 == TIMER_NAV {
+                nav_tick();
                 return LRESULT(0);
             }
             if wparam.0 == TIMER_TRAY {

@@ -3,6 +3,7 @@
 use windows::core::{w, PCWSTR};
 use windows::Win32::Storage::FileSystem::{MoveFileExW, MOVEFILE_REPLACE_EXISTING};
 use windows::Win32::System::Com::CoTaskMemFree;
+use windows::Win32::System::SystemInformation::GetSystemDirectoryW;
 use windows::Win32::UI::Shell::{
     FOLDERID_ProgramFiles, IsUserAnAdmin, SHGetKnownFolderPath, ShellExecuteW, KF_FLAG_DEFAULT,
 };
@@ -97,13 +98,28 @@ pub(crate) fn relaunch_elevated() {
     }
 }
 
+/// مسار أداة من System32 الحقيقية، لا من مجلد التطبيق.
+fn system32(name: &str) -> std::path::PathBuf {
+    let mut buffer = [0u16; 260];
+    let len = unsafe { GetSystemDirectoryW(Some(&mut buffer)) };
+    if len > 0 && (len as usize) < buffer.len() {
+        return std::path::PathBuf::from(String::from_utf16_lossy(&buffer[..len as usize]))
+            .join(name);
+    }
+    std::env::var_os("SystemRoot")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_default()
+        .join("System32")
+        .join(name)
+}
+
 const TASK_NAME: &str = "DeskTram";
 
 /// هل يوجد تشغيل تلقائي بصلاحيات مسؤول (مهمة مجدولة)؟
 pub(crate) fn elevated_task_enabled() -> bool {
     #[allow(unused_imports)]
     use std::os::windows::process::CommandExt;
-    std::process::Command::new("schtasks")
+    std::process::Command::new(system32("schtasks.exe"))
         .creation_flags(0x0800_0000)
         .args(["/query", "/tn", TASK_NAME])
         .stdout(std::process::Stdio::null())
@@ -128,7 +144,7 @@ pub(crate) fn tune_elevated_task() {
     #[allow(unused_imports)]
     use std::os::windows::process::CommandExt;
     let script = "Get-ScheduledTask -TaskName 'DeskTram' | ForEach-Object { $_.Settings.DisallowStartIfOnBatteries=$false; $_.Settings.StopIfGoingOnBatteries=$false; $_.Settings.ExecutionTimeLimit='PT0S'; Set-ScheduledTask -TaskName 'DeskTram' -Settings $_.Settings | Out-Null }";
-    let status = std::process::Command::new("powershell")
+    let status = std::process::Command::new(system32("powershell.exe"))
         .creation_flags(0x0800_0000)
         .args(["-NoProfile", "-NonInteractive", "-Command", script])
         .stdout(std::process::Stdio::null())
@@ -143,7 +159,7 @@ pub(crate) fn tune_elevated_task() {
 }
 /// إنشاء/حذف مهمة التشغيل التلقائي بصلاحيات مسؤول.
 pub(crate) fn set_elevated_task(enabled: bool) -> Result<(), String> {
-    let mut command = std::process::Command::new("schtasks");
+    let mut command = std::process::Command::new(system32("schtasks.exe"));
     if enabled {
         let exe = std::env::current_exe().map_err(|err| err.to_string())?;
         let run = format!("\"{}\" --run", exe.display());

@@ -54,7 +54,7 @@ fn drag_on_caption(hwnd: HWND) -> bool {
     let (x, y) = cursor_position();
     let lparam = LPARAM((((y as isize) & 0xFFFF) << 16) | ((x as isize) & 0xFFFF));
     let mut result: usize = 0;
-    let _ = unsafe {
+    let handled = unsafe {
         SendMessageTimeoutW(
             hwnd,
             WM_NCHITTEST,
@@ -65,6 +65,16 @@ fn drag_on_caption(hwnd: HWND) -> bool {
             Some(&mut result),
         )
     };
+    if handled.0 == 0 {
+        // انتهت المهلة: نرفض إن كان المؤشر على حافة تحجيم 8px.
+        let mut rect = RECT::default();
+        if unsafe { GetWindowRect(hwnd, &mut rect) }.is_err() {
+            return false;
+        }
+        let on_edge =
+            x <= rect.left + 8 || x >= rect.right - 8 || y <= rect.top + 8 || y >= rect.bottom - 8;
+        return !on_edge;
+    }
     let hit = result as u32;
     // النظام بدأ نقلًا بالفعل؛ نرفض فقط مقابض تغيير الحجم 10..=17.
     !(10..=17).contains(&hit)
@@ -204,9 +214,10 @@ pub(crate) fn track_tick() {
     // أثناء السحب نفسه، وكان ذلك يقتل الجلسة قبل أول نبضة.
 
     let mode = wd_ui::OverlayMode::parse(&overlay.mode);
-    let (screen, _) = crate::monitor::at_cursor();
+    let (screen, _) = crate::monitor::of_window(target);
     let mut rect = RECT::default();
-    let rect_ok = unsafe { GetWindowRect(target, &mut rect) }.is_ok();
+    let zoomed = unsafe { IsZoomed(target).as_bool() };
+    let rect_ok = !zoomed && unsafe { GetWindowRect(target, &mut rect) }.is_ok();
     let window_in_band = rect_ok && rect.top <= screen.y + EDGE_BAND_PX;
     let in_band = crate::monitor::in_top_band(point.y, screen.y, EDGE_BAND_PX) || window_in_band;
     let edge_started = if mode.edge_enabled() && in_band {
@@ -219,7 +230,7 @@ pub(crate) fn track_tick() {
     let dwell_done = edge_started
         .map(|started| started.elapsed().as_millis() as u32 >= overlay.edge_dwell_ms)
         .unwrap_or(false);
-    let modifier_done = mode != wd_ui::OverlayMode::Off && ctrl_alt_down();
+    let modifier_done = mode.modifier_enabled() && ctrl_alt_down();
 
     let mut now_shown = shown;
     if !shown && !canceled && !escape_down && (dwell_done || modifier_done) {

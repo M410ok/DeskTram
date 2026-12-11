@@ -10,7 +10,7 @@ use windows::Win32::UI::WindowsAndMessaging::{KillTimer, SetTimer};
 
 use crate::app::{
     NAV_ACTIVE, NAV_BUTTON_PREV, NAV_HWND, NAV_STARTED_MS, NAV_SUPPRESS, NAV_TIMEOUT_MS, STATE,
-    TIMER_TRACK, TRACK_MS,
+    TIMER_NAV, TRACK_MS,
 };
 use crate::log::log_line;
 use crate::picker::{hide_picker, picker_hit, show_picker, PICKER};
@@ -33,7 +33,7 @@ pub(crate) fn start_nav(osd: HWND) {
     log_line("nav picker opened");
     show_picker(osd, osd, lang, reversed, &overlay);
     unsafe {
-        let _ = SetTimer(osd, TIMER_TRACK, TRACK_MS, None);
+        let _ = SetTimer(osd, TIMER_NAV, TRACK_MS, None);
     }
 }
 
@@ -45,7 +45,7 @@ pub(crate) fn end_nav() {
     let osd = NAV_HWND.load(Ordering::SeqCst);
     if osd != 0 {
         unsafe {
-            let _ = KillTimer(HWND(osd as *mut _), TIMER_TRACK);
+            let _ = KillTimer(HWND(osd as *mut _), TIMER_NAV);
         }
     }
 }

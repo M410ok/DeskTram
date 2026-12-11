@@ -124,7 +124,9 @@ impl Config {
         };
         match serde_json::from_str::<Self>(&text) {
             Ok(mut config) => {
-                config.clamp();
+                if config.clamp() {
+                    let _ = config.save();
+                }
                 config
             }
             Err(_) => {
@@ -134,13 +136,44 @@ impl Config {
         }
     }
 
-    /// يقصّ القيم الرقمية إلى النطاقات الموثّقة.
-    fn clamp(&mut self) {
-        self.osd.duration_ms = self.osd.duration_ms.clamp(400, 8000);
-        self.overlay.edge_dwell_ms = self.overlay.edge_dwell_ms.clamp(100, 2000);
-        self.overlay.top_offset_px = self.overlay.top_offset_px.clamp(64, 160);
-        self.overlay.cell_width = self.overlay.cell_width.clamp(120, 260);
-        self.overlay.cell_height = self.overlay.cell_height.clamp(90, 180);
+    /// يقصّ الأرقام ويصلح النصوص، ويعيد هل تغيّر شيء.
+    fn clamp(&mut self) -> bool {
+        let mut changed = false;
+        let duration = self.osd.duration_ms.clamp(400, 8000);
+        changed |= duration != self.osd.duration_ms;
+        self.osd.duration_ms = duration;
+        let edge = self.overlay.edge_dwell_ms.clamp(100, 2000);
+        changed |= edge != self.overlay.edge_dwell_ms;
+        self.overlay.edge_dwell_ms = edge;
+        let top = self.overlay.top_offset_px.clamp(64, 160);
+        changed |= top != self.overlay.top_offset_px;
+        self.overlay.top_offset_px = top;
+        let width = self.overlay.cell_width.clamp(120, 260);
+        changed |= width != self.overlay.cell_width;
+        self.overlay.cell_width = width;
+        let height = self.overlay.cell_height.clamp(90, 180);
+        changed |= height != self.overlay.cell_height;
+        self.overlay.cell_height = height;
+        if !matches!(
+            self.overlay.mode.as_str(),
+            "edge" | "modifier" | "both" | "off"
+        ) {
+            self.overlay.mode = "both".into();
+            changed = true;
+        }
+        if !matches!(self.language.as_str(), "auto" | "ar" | "en") {
+            self.language = "auto".into();
+            changed = true;
+        }
+        if !matches!(self.arrows.as_str(), "auto" | "normal" | "reversed") {
+            self.arrows = "auto".into();
+            changed = true;
+        }
+        if !matches!(self.log_level.as_str(), "off" | "info") {
+            self.log_level = "info".into();
+            changed = true;
+        }
+        changed
     }
 
     pub fn save(&self) -> std::io::Result<()> {
@@ -184,5 +217,33 @@ mod tests {
         assert_eq!(config.overlay.top_offset_px, 64);
         assert_eq!(config.overlay.cell_width, 260);
         assert_eq!(config.overlay.cell_height, 90);
+    }
+
+    #[test]
+    fn invalid_text_enums_are_repaired() {
+        let mut config = Config::default();
+        config.overlay.mode = "bogus".into();
+        config.language = "fr".into();
+        config.arrows = "sideways".into();
+        config.log_level = "loud".into();
+        assert!(config.clamp());
+        assert_eq!(config.overlay.mode, "both");
+        assert_eq!(config.language, "auto");
+        assert_eq!(config.arrows, "auto");
+        assert_eq!(config.log_level, "info");
+    }
+
+    #[test]
+    fn valid_config_is_untouched() {
+        let mut config = Config::default();
+        config.overlay.mode = "edge".into();
+        config.language = "ar".into();
+        config.arrows = "reversed".into();
+        config.log_level = "off".into();
+        assert!(!config.clamp());
+        assert_eq!(config.overlay.mode, "edge");
+        assert_eq!(config.language, "ar");
+        assert_eq!(config.arrows, "reversed");
+        assert_eq!(config.log_level, "off");
     }
 }

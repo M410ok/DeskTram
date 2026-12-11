@@ -188,10 +188,6 @@ impl VirtualDesktops {
         }
     }
 
-    pub fn profile(&self) -> &'static BuildProfile {
-        self.profile
-    }
-
     pub fn count(&self) -> Result<u32, CoreError> {
         unsafe {
             let array = self.desktops_array()?;
