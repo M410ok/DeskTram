@@ -13,7 +13,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 
 use crate::app::{
-    show_osd, DragState, DRAG_ACTIVE, EDGE_BAND_PX, EVENT_MOVESIZEEND, EVENT_MOVESIZESTART,
+    show_osd, DragState, DRAG_ACTIVE, EDGE_WINDOW_BAND_PX, EVENT_MOVESIZEEND, EVENT_MOVESIZESTART,
     NAV_ACTIVE, NAV_SUPPRESS, STATE, TIMER_TRACK, TRACK_MS, WM_DRAG_END, WM_DRAG_START,
 };
 use crate::hotkey::HOOK_HWND;
@@ -49,8 +49,8 @@ pub(crate) unsafe extern "system" fn win_event_proc(
     );
 }
 
-/// هل بدأ السحب من شريط العنوان (لا من مقبض تحجيم)؟
-fn drag_on_caption(hwnd: HWND) -> bool {
+/// هل نقبل بدء السحب؟ نرفض فقط عند تعذّر قراءة النافذة بعد مهلة الاختبار.
+fn drag_kind(hwnd: HWND) -> bool {
     let (x, y) = cursor_position();
     let lparam = LPARAM((((y as isize) & 0xFFFF) << 16) | ((x as isize) & 0xFFFF));
     let mut result: usize = 0;
@@ -65,19 +65,11 @@ fn drag_on_caption(hwnd: HWND) -> bool {
             Some(&mut result),
         )
     };
-    if handled.0 == 0 {
-        // انتهت المهلة: نرفض إن كان المؤشر على حافة تحجيم 8px.
-        let mut rect = RECT::default();
-        if unsafe { GetWindowRect(hwnd, &mut rect) }.is_err() {
-            return false;
-        }
-        let on_edge =
-            x <= rect.left + 8 || x >= rect.right - 8 || y <= rect.top + 8 || y >= rect.bottom - 8;
-        return !on_edge;
+    if handled.0 != 0 {
+        return true;
     }
-    let hit = result as u32;
-    // النظام بدأ نقلًا بالفعل؛ نرفض فقط مقابض تغيير الحجم 10..=17.
-    !(10..=17).contains(&hit)
+    let mut rect = RECT::default();
+    unsafe { GetWindowRect(hwnd, &mut rect) }.is_ok()
 }
 
 pub(crate) fn start_drag(hwnd: HWND) {
@@ -92,7 +84,7 @@ pub(crate) fn start_drag(hwnd: HWND) {
     if hwnd.0.is_null() || wd_core::window::is_shell_window(hwnd) {
         return;
     }
-    if !drag_on_caption(hwnd) {
+    if !drag_kind(hwnd) {
         return;
     }
     // السحب يلغي وضع التنقّل إن كان مفتوحًا.
@@ -102,18 +94,14 @@ pub(crate) fn start_drag(hwnd: HWND) {
     let Some(rect) = wd_core::window::rect(hwnd) else {
         return;
     };
+    let zoomed = unsafe { IsZoomed(hwnd).as_bool() };
     DRAG_ACTIVE.store(true, Ordering::SeqCst);
     STATE.with(|slot| {
         let mut guard = slot.borrow_mut();
         let Some(state) = guard.as_mut() else { return };
         log_line(&format!(
             "drag start hwnd={:?} zoomed={} rect=({},{},{},{})",
-            hwnd.0,
-            unsafe { IsZoomed(hwnd).as_bool() },
-            rect.left,
-            rect.top,
-            rect.right,
-            rect.bottom
+            hwnd.0, zoomed, rect.left, rect.top, rect.right, rect.bottom
         ));
         state.drag = Some(DragState {
             hwnd,
@@ -193,7 +181,7 @@ pub(crate) fn track_tick() {
     if !button_down {
         log_line(&format!("tick: button up -> clear (shown={shown})"));
         hide_picker();
-        if !canceled && shown {
+        if !canceled && shown && hover.is_some() {
             if let Some(index) = hover {
                 commit_picker(target, index, overlay.follow_window, start_rect);
             }
@@ -218,11 +206,11 @@ pub(crate) fn track_tick() {
     let mut rect = RECT::default();
     let zoomed = unsafe { IsZoomed(target).as_bool() };
     let rect_ok = !zoomed && unsafe { GetWindowRect(target, &mut rect) }.is_ok();
-    let window_in_band = rect_ok && rect.top <= screen.y + EDGE_BAND_PX;
-    let in_band = crate::monitor::in_top_band(point.y, screen.y, EDGE_BAND_PX) || window_in_band;
-    let edge_started = if mode.edge_enabled() && in_band {
+    let window_in_band = rect_ok && rect.top <= screen.y + EDGE_WINDOW_BAND_PX;
+    let eligible = window_in_band;
+    let edge_started = if mode.edge_enabled() && eligible {
         edge_since.or_else(|| Some(std::time::Instant::now()))
-    } else if !in_band {
+    } else if !eligible {
         None
     } else {
         edge_since

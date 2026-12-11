@@ -81,7 +81,7 @@ impl Default for OverlayConfig {
     fn default() -> Self {
         Self {
             mode: "both".into(),
-            edge_dwell_ms: 400,
+            edge_dwell_ms: 300,
             top_offset_px: 96,
             follow_window: true,
             cell_width: 180,
@@ -197,7 +197,7 @@ mod tests {
         let mut config = Config::default();
         config.clamp();
         assert_eq!(config.osd.duration_ms, 1300);
-        assert_eq!(config.overlay.edge_dwell_ms, 400);
+        assert_eq!(config.overlay.edge_dwell_ms, 300);
         assert_eq!(config.overlay.top_offset_px, 96);
         assert_eq!(config.overlay.cell_width, 180);
         assert_eq!(config.overlay.cell_height, 120);

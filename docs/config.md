@@ -19,7 +19,7 @@
   },
   "overlay": {
     "mode": "both",
-    "edge_dwell_ms": 400,
+    "edge_dwell_ms": 300,
     "top_offset_px": 96,
     "follow_window": true,
     "cell_width": 180,
@@ -42,7 +42,7 @@
 | `hotkey.next` | نص | `Win+Shift+Left` | نقل إلى السطح التالي. القيمة غير الصالحة تُستبدل بالافتراضي وتُحفظ |
 | `hotkey.prev` | نص | `Win+Shift+Right` | نقل إلى السطح السابق. يجب مشاركة معدّلات next؛ وإلا يُصلح إلى `…+Right` |
 | `overlay.mode` | `edge` \| `modifier` \| `both` \| `off` | `both` | طريقة تفعيل شريط السحب |
-| `overlay.edge_dwell_ms` | 100–2000 | `400` | مدة الثبات أعلى الشاشة |
+| `overlay.edge_dwell_ms` | 100–2000 | `300` | مدة الثبات أعلى الشاشة |
 | `overlay.top_offset_px` | 64–160 | `96` | بُعد الشريط عن الحافة (تحت Snap) |
 | `overlay.follow_window` | bool | `true` | الانتقال مع النافذة عند الإفلات |
 | `overlay.cell_width/height` | 120–260 / 90–180 | 180/120 | حجم الخلية |

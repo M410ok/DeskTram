@@ -66,7 +66,7 @@ const WM_OPEN_MENU: u32 = WM_APP + 11;
 const WM_ABOUT: u32 = WM_APP + 12;
 pub(crate) const EVENT_MOVESIZESTART: u32 = 0x000A;
 pub(crate) const EVENT_MOVESIZEEND: u32 = 0x000B;
-pub(crate) const EDGE_BAND_PX: i32 = 24;
+pub(crate) const EDGE_WINDOW_BAND_PX: i32 = 8;
 pub(crate) const TRACK_MS: u32 = 16;
 /// ثبات Ctrl+Alt قبل فتح شريط التنقّل.
 const NAV_DWELL_MS: u32 = 350;
