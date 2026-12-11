@@ -74,6 +74,39 @@ pub(crate) fn nav_tick() {
         return;
     }
 
+    // إلغاء تلقائي إذا خرج المؤشر من منطقة الشريط الموسّعة.
+    let (strip, screen_y) = PICKER.with(|picker| {
+        let view = picker.borrow();
+        let strip = view
+            .cells
+            .iter()
+            .fold(None::<(i32, i32, i32, i32)>, |acc, cell| {
+                Some(match acc {
+                    Some((l, t, r, b)) => (
+                        l.min(cell.left),
+                        t.min(cell.top),
+                        r.max(cell.right),
+                        b.max(cell.bottom),
+                    ),
+                    None => (cell.left, cell.top, cell.right, cell.bottom),
+                })
+            });
+        (strip, crate::monitor::at_cursor().0.y)
+    });
+    if let Some((left, top, right, bottom)) = strip {
+        let margin = (top - screen_y).max(24);
+        let zone_top = (top - margin).max(screen_y);
+        if point.x < left - margin
+            || point.x > right + margin
+            || point.y < zone_top
+            || point.y > bottom + margin
+        {
+            log_line("nav cancel: cursor left zone");
+            end_nav();
+            return;
+        }
+    }
+
     // انتهت المهلة.
     if now_ms().saturating_sub(NAV_STARTED_MS.load(Ordering::SeqCst)) > NAV_TIMEOUT_MS {
         log_line("nav cancel: timeout");

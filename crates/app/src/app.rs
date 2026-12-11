@@ -1,7 +1,7 @@
 //! تطبيق الخلفية: نافذة لافتة + تراي + اختصار + بدء التشغيل.
 
 use std::cell::RefCell;
-use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicU32, AtomicU64, Ordering};
 
 use windows::core::{w, PCWSTR};
 use windows::Win32::Foundation::{
@@ -72,10 +72,6 @@ pub(crate) const TRACK_MS: u32 = 16;
 const NAV_DWELL_MS: u32 = 350;
 /// إغلاق تلقائي لشريط التنقّل بعد هذا الوقت.
 pub(crate) const NAV_TIMEOUT_MS: u64 = 8000;
-/// منطقة الحافة (بكسل) التي تفتح الشريط دون سحب.
-const EDGE_HOVER_PX: i32 = 3;
-/// مدة الثبات على الحافة قبل الفتح.
-const EDGE_NAV_DWELL_MS: u32 = 650;
 
 thread_local! {
     /// نسبة DPI للشاشة الحالية (100 = 96dpi).
@@ -114,6 +110,8 @@ pub(crate) static NAV_STARTED_MS: AtomicU64 = AtomicU64::new(0);
 pub(crate) static NAV_SUPPRESS: AtomicBool = AtomicBool::new(false);
 /// هل فتح الشريط بتمرير الماوس على الحافة مفعّل؟
 static EDGE_NAV: AtomicBool = AtomicBool::new(true);
+/// مدة الثبات على الحافة (من الإعدادات).
+static EDGE_DWELL_MS: AtomicU32 = AtomicU32::new(300);
 
 pub(crate) struct AppState {
     pub(crate) desktop: VirtualDesktops,
@@ -265,6 +263,7 @@ pub fn run() -> Result<(), String> {
     HOOK_HWND.store(hwnd.0 as isize, Ordering::SeqCst);
 
     EDGE_NAV.store(config.overlay.edge_nav, Ordering::SeqCst);
+    EDGE_DWELL_MS.store(config.overlay.edge_dwell_ms, Ordering::SeqCst);
     let mut config = config;
     let mut hotkey_fixed = false;
     if config.hotkey.enabled {
@@ -385,7 +384,7 @@ pub fn run() -> Result<(), String> {
             let (cursor_x, cursor_y) = cursor_position();
             let (screen, _) = crate::monitor::at_cursor();
             let at_edge = EDGE_NAV.load(Ordering::SeqCst)
-                && crate::monitor::in_top_band(cursor_y, screen.y, EDGE_HOVER_PX)
+                && crate::monitor::in_top_band(cursor_y, screen.y, EDGE_WINDOW_BAND_PX)
                 && !(cursor_x == 0 && cursor_y == 0);
             // أثناء UAC/الشاشة الآمنة نُصفّر العدّادات حتى لا تُفتح بعد إغلاقها.
             if held > 0 || edge_held > 0 {
@@ -426,7 +425,7 @@ pub fn run() -> Result<(), String> {
                 held = 0;
                 if at_edge && !left_button_down() {
                     edge_held += 40;
-                    if edge_held >= EDGE_NAV_DWELL_MS {
+                    if edge_held >= EDGE_DWELL_MS.load(Ordering::SeqCst) {
                         edge_held = 0;
                         open = true;
                     }
