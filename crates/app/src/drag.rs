@@ -49,8 +49,8 @@ pub(crate) unsafe extern "system" fn win_event_proc(
     );
 }
 
-/// هل نقبل بدء السحب؟ نرفض فقط عند تعذّر قراءة النافذة بعد مهلة الاختبار.
-fn drag_kind(hwnd: HWND) -> bool {
+/// رمز إصابة الاختبار؛ 0 عند المهلة، وNone إن تعذّرت قراءة النافذة.
+fn drag_kind(hwnd: HWND) -> Option<u32> {
     let (x, y) = cursor_position();
     let lparam = LPARAM((((y as isize) & 0xFFFF) << 16) | ((x as isize) & 0xFFFF));
     let mut result: usize = 0;
@@ -66,10 +66,13 @@ fn drag_kind(hwnd: HWND) -> bool {
         )
     };
     if handled.0 != 0 {
-        return true;
+        return Some(result as u32);
     }
     let mut rect = RECT::default();
-    unsafe { GetWindowRect(hwnd, &mut rect) }.is_ok()
+    if unsafe { GetWindowRect(hwnd, &mut rect) }.is_err() {
+        return None;
+    }
+    Some(0)
 }
 
 pub(crate) fn start_drag(hwnd: HWND) {
@@ -84,9 +87,11 @@ pub(crate) fn start_drag(hwnd: HWND) {
     if hwnd.0.is_null() || wd_core::window::is_shell_window(hwnd) {
         return;
     }
-    if !drag_kind(hwnd) {
+    let Some(hit) = drag_kind(hwnd) else {
         return;
-    }
+    };
+    // تحجيم أفقي/زاوي لا يفتح الشريط؛ HTTOP (12) يبقى مسموحًا.
+    let suppress_band = matches!(hit, 10 | 11 | 13 | 14 | 16 | 17);
     // السحب يلغي وضع التنقّل إن كان مفتوحًا.
     if NAV_ACTIVE.load(Ordering::SeqCst) {
         end_nav();
@@ -110,6 +115,7 @@ pub(crate) fn start_drag(hwnd: HWND) {
             edge_since: None,
             hover: None,
             canceled: false,
+            suppress_band,
         });
         unsafe {
             let _ = SetTimer(state.hwnd, TIMER_TRACK, TRACK_MS, None);
@@ -140,6 +146,7 @@ pub(crate) fn track_tick() {
             drag.hover,
             drag.edge_since,
             drag.canceled,
+            drag.suppress_band,
             state.config.overlay.clone(),
             state.lang,
             state.reversed,
@@ -153,6 +160,7 @@ pub(crate) fn track_tick() {
         hover,
         edge_since,
         canceled,
+        suppress_band,
         overlay,
         lang,
         reversed,
@@ -207,7 +215,7 @@ pub(crate) fn track_tick() {
     let zoomed = unsafe { IsZoomed(target).as_bool() };
     let rect_ok = !zoomed && unsafe { GetWindowRect(target, &mut rect) }.is_ok();
     let window_in_band = rect_ok && rect.top <= screen.y + EDGE_WINDOW_BAND_PX;
-    let eligible = window_in_band;
+    let eligible = window_in_band && !suppress_band;
     let edge_started = if mode.edge_enabled() && eligible {
         edge_since.or_else(|| Some(std::time::Instant::now()))
     } else if !eligible {

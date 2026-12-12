@@ -133,6 +133,7 @@ pub(crate) struct DragState {
     pub(crate) edge_since: Option<std::time::Instant>,
     pub(crate) hover: Option<u32>,
     pub(crate) canceled: bool,
+    pub(crate) suppress_band: bool,
 }
 
 thread_local! {
