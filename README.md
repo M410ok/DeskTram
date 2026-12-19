@@ -1,5 +1,7 @@
 # DeskTram
 
+**English** · [العربية](README.ar.md) · [中文](README.zh.md) · [Русский](README.ru.md)
+
 > **Move windows between virtual desktops — with a shortcut, or by dragging a window to the top of the screen.**
 
 A small, dependency-free Windows tray app written in Rust. It makes moving windows
@@ -154,19 +156,3 @@ optional and never required for normal use.
 ## License
 
 MIT — see [LICENSE](LICENSE).
-
----
-
-## نبذة عربية
-
-**DeskTram** أداة صغيرة تعمل في منطقة الإشعارات لنقل نوافذ التطبيقات بين أسطح مكتب ويندوز:
-
-- `Win+Shift+←/→` لنقل النافذة الحالية إلى السطح التالي أو السابق (قابل للتغيير من التراي).
-- اسحب أي نافذة إلى أعلى الشاشة، ثم أفلتها على السطح المطلوب.
-- أثناء السحب: `Ctrl+Alt` لإظهار الشريط فورًا. بدون سحب: ثبّت `Ctrl+Alt` أو مرّر الماوس
-  على الحافة العلوية، ثم انقر على السطح للانتقال فقط.
-- واجهة عربية/إنجليزية تلقائيًا حسب لغة النظام، مع دعم الشاشات عالية الدقة.
-- لا تتصل بالإنترنت ولا تجمع أي بيانات.
-
-**التنزيل:** من صفحة [الإصدارات](https://github.com/M410ok/DeskTram/releases/latest)
-(Windows 10 بناء 19041+ أو Windows 11 بناء 26100+). الترخيص MIT.

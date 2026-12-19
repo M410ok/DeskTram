@@ -34,7 +34,7 @@ jobs:
         run: |
           mkdir dist
           copy target\release\DeskTram.exe dist\
-          copy README.md dist\
+          copy README*.md dist\
           copy LICENSE dist\
           copy packaging\*.cmd dist\
 
