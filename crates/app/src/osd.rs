@@ -1,13 +1,19 @@
 //! رسم اللافتة (OSD) وشريط الأسطح.
 
+use std::ffi::c_void;
+
 use windows::core::w;
-use windows::Win32::Foundation::{COLORREF, HWND, RECT};
+use windows::Win32::Foundation::{COLORREF, HWND, POINT, RECT, SIZE};
 use windows::Win32::Graphics::Gdi::{
-    BeginPaint, CreateFontW, CreateSolidBrush, DeleteObject, DrawTextW, EndPaint, FillRect,
-    FrameRect, SelectObject, SetBkMode, SetTextColor, DT_CALCRECT, DT_CENTER, DT_END_ELLIPSIS,
-    DT_SINGLELINE, DT_VCENTER, HGDIOBJ, PAINTSTRUCT, TRANSPARENT,
+    BeginPaint, CreateCompatibleDC, CreateDIBSection, CreateFontW, CreateSolidBrush, DeleteDC,
+    DeleteObject, DrawTextW, EndPaint, FillRect, FrameRect, GetDC, ReleaseDC, SelectObject,
+    SetBkMode, SetTextColor, AC_SRC_ALPHA, AC_SRC_OVER, BITMAPINFO, BITMAPINFOHEADER, BI_RGB,
+    BLENDFUNCTION, DIB_RGB_COLORS, DT_CALCRECT, DT_CENTER, DT_END_ELLIPSIS, DT_SINGLELINE,
+    DT_VCENTER, HGDIOBJ, PAINTSTRUCT, TRANSPARENT,
 };
-use windows::Win32::UI::WindowsAndMessaging::GetClientRect;
+use windows::Win32::UI::WindowsAndMessaging::{
+    GetClientRect, GetWindowRect, UpdateLayeredWindow, ULW_ALPHA,
+};
 
 use crate::app::{OSD_TEXT, SCALE};
 use crate::picker::PICKER;
@@ -15,12 +21,49 @@ use crate::picker::PICKER;
 /// يرسم نافذة اللافتة أو الشريط حسب الحالة.
 pub(crate) fn paint(hwnd: HWND) {
     let mut paint_struct = PAINTSTRUCT::default();
-    let hdc = unsafe { BeginPaint(hwnd, &mut paint_struct) };
+    let _ = unsafe { BeginPaint(hwnd, &mut paint_struct) };
 
     let mut client = RECT::default();
     unsafe {
         let _ = GetClientRect(hwnd, &mut client);
     }
+    let mut window_rect = RECT::default();
+    unsafe {
+        let _ = GetWindowRect(hwnd, &mut window_rect);
+    }
+    let width = (window_rect.right - window_rect.left).max(1);
+    let height = (window_rect.bottom - window_rect.top).max(1);
+    let bmi = BITMAPINFO {
+        bmiHeader: BITMAPINFOHEADER {
+            biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
+            biWidth: width,
+            biHeight: -height,
+            biPlanes: 1,
+            biBitCount: 32,
+            biCompression: BI_RGB.0,
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let screen_dc = unsafe { GetDC(None) };
+    let mem_dc = unsafe { CreateCompatibleDC(screen_dc) };
+    let mut bits: *mut c_void = std::ptr::null_mut();
+    let Ok(bitmap) =
+        (unsafe { CreateDIBSection(mem_dc, &bmi, DIB_RGB_COLORS, &mut bits, None, 0) })
+    else {
+        unsafe {
+            if !mem_dc.is_invalid() {
+                let _ = DeleteDC(mem_dc);
+            }
+            if !screen_dc.is_invalid() {
+                let _ = ReleaseDC(None, screen_dc);
+            }
+            let _ = EndPaint(hwnd, &paint_struct);
+        }
+        return;
+    };
+    let old = unsafe { SelectObject(mem_dc, bitmap) };
+    let hdc = mem_dc;
 
     let brush =
         unsafe { CreateSolidBrush(COLORREF(wd_ui::theme::colorref(wd_ui::theme::PANEL_BG))) };
@@ -32,44 +75,115 @@ pub(crate) fn paint(hwnd: HWND) {
     let picker_visible = PICKER.with(|picker| picker.borrow().visible);
     if picker_visible {
         paint_picker(hdc, &client);
-        unsafe {
-            let _ = EndPaint(hwnd, &paint_struct);
-        }
-        return;
+    } else {
+        let (title, subtitle) = OSD_TEXT.with(|text| text.borrow().clone());
+
+        let percent = SCALE.with(|scale| scale.get());
+        let margin = 12 * percent / 100;
+        let mut title_rect = RECT {
+            left: margin,
+            top: 18 * percent / 100,
+            right: client.right - margin,
+            bottom: 78 * percent / 100,
+        };
+        draw_centered(
+            hdc,
+            &mut title_rect,
+            &title,
+            26 * percent / 100,
+            wd_ui::theme::colorref(wd_ui::theme::TEXT),
+        );
+        let mut subtitle_rect = RECT {
+            left: margin,
+            top: 78 * percent / 100,
+            right: client.right - margin,
+            bottom: 110 * percent / 100,
+        };
+        draw_centered(
+            hdc,
+            &mut subtitle_rect,
+            &subtitle,
+            13 * percent / 100,
+            wd_ui::theme::colorref(wd_ui::theme::TEXT_DIM),
+        );
     }
 
-    let (title, subtitle) = OSD_TEXT.with(|text| text.borrow().clone());
+    let cells = if picker_visible {
+        PICKER.with(|picker| picker.borrow().cells.clone())
+    } else {
+        Vec::new()
+    };
+    apply_alpha(bits, width, height, &window_rect, &cells);
 
-    let percent = SCALE.with(|scale| scale.get());
-    let margin = 12 * percent / 100;
-    let mut title_rect = RECT {
-        left: margin,
-        top: 18 * percent / 100,
-        right: client.right - margin,
-        bottom: 78 * percent / 100,
-    };
-    draw_centered(
-        hdc,
-        &mut title_rect,
-        &title,
-        26 * percent / 100,
-        wd_ui::theme::colorref(wd_ui::theme::TEXT),
-    );
-    let mut subtitle_rect = RECT {
-        left: margin,
-        top: 78 * percent / 100,
-        right: client.right - margin,
-        bottom: 110 * percent / 100,
-    };
-    draw_centered(
-        hdc,
-        &mut subtitle_rect,
-        &subtitle,
-        13 * percent / 100,
-        wd_ui::theme::colorref(wd_ui::theme::TEXT_DIM),
-    );
     unsafe {
+        let dst = POINT {
+            x: window_rect.left,
+            y: window_rect.top,
+        };
+        let size = SIZE {
+            cx: width,
+            cy: height,
+        };
+        let src = POINT { x: 0, y: 0 };
+        let blend = BLENDFUNCTION {
+            BlendOp: AC_SRC_OVER as u8,
+            BlendFlags: 0,
+            SourceConstantAlpha: 255,
+            AlphaFormat: AC_SRC_ALPHA as u8,
+        };
+        let _ = UpdateLayeredWindow(
+            hwnd,
+            screen_dc,
+            Some(&dst as *const POINT),
+            Some(&size as *const SIZE),
+            mem_dc,
+            Some(&src as *const POINT),
+            COLORREF(0),
+            Some(&blend as *const BLENDFUNCTION),
+            ULW_ALPHA,
+        );
+        let _ = SelectObject(mem_dc, old);
+        let _ = DeleteObject(HGDIOBJ(bitmap.0));
+        let _ = DeleteDC(mem_dc);
+        let _ = ReleaseDC(None, screen_dc);
         let _ = EndPaint(hwnd, &paint_struct);
+    }
+}
+
+/// يضبط ألفا كل بكسل: الخلايا معتمة، والنص/الإطار معتم، والخلفية شفافة جزئيًا.
+fn apply_alpha(
+    bits: *mut c_void,
+    width: i32,
+    height: i32,
+    origin: &RECT,
+    cells: &[wd_ui::CellRect],
+) {
+    if bits.is_null() {
+        return;
+    }
+    let len = (width.max(0) as usize) * (height.max(0) as usize) * 4;
+    let pixels = unsafe { std::slice::from_raw_parts_mut(bits as *mut u8, len) };
+    for y in 0..height {
+        for x in 0..width {
+            let index = ((y * width + x) as usize) * 4;
+            let blue = pixels[index];
+            let green = pixels[index + 1];
+            let red = pixels[index + 2];
+            let sx = origin.left + x;
+            let sy = origin.top + y;
+            let in_cell = cells.iter().any(|cell| {
+                sx >= cell.left && sx < cell.right && sy >= cell.top && sy < cell.bottom
+            });
+            let alpha = if in_cell || red.max(green).max(blue) >= 80 {
+                255u32
+            } else {
+                wd_ui::theme::PANEL_ALPHA as u32
+            };
+            pixels[index] = ((blue as u32 * alpha + 127) / 255) as u8;
+            pixels[index + 1] = ((green as u32 * alpha + 127) / 255) as u8;
+            pixels[index + 2] = ((red as u32 * alpha + 127) / 255) as u8;
+            pixels[index + 3] = alpha as u8;
+        }
     }
 }
 

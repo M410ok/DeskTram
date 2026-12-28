@@ -6,7 +6,7 @@ use std::sync::atomic::Ordering;
 
 use windows::core::w;
 use windows::Win32::Foundation::{HWND, RECT};
-use windows::Win32::Graphics::Gdi::UpdateWindow;
+use windows::Win32::Graphics::Gdi::{InvalidateRect, UpdateWindow};
 use windows::Win32::UI::WindowsAndMessaging::{
     GetWindowRect, IsWindowVisible, KillTimer, SetWindowPos, ShowWindow, HWND_TOPMOST,
     SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW, SW_HIDE, SW_SHOWNOACTIVATE,
@@ -111,6 +111,8 @@ pub(crate) fn show_picker(
             layout.strip.height(),
             SWP_NOACTIVATE | SWP_SHOWWINDOW,
         );
+        crate::app::set_panel_region(osd, layout.strip.width(), layout.strip.height(), percent);
+        let _ = InvalidateRect(osd, None, false);
         let _ = KillTimer(osd, TIMER_OSD);
         let _ = ShowWindow(osd, SW_SHOWNOACTIVATE);
         let _ = SetWindowPos(

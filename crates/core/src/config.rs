@@ -37,12 +37,15 @@ pub struct OverlayConfig {
     /// `edge` | `modifier` | `both` | `off`
     pub mode: String,
     pub edge_dwell_ms: u32,
+    pub side_dwell_ms: u32,
     pub top_offset_px: i32,
     pub follow_window: bool,
     pub cell_width: i32,
     pub cell_height: i32,
     /// فتح شريط التنقّل عند تمرير الماوس على أعلى الشاشة (بدون سحب).
     pub edge_nav: bool,
+    /// تبديل سطح المكتب عند لمس الحافة اليمنى/اليسرى للشاشة.
+    pub side_nav: bool,
 }
 
 impl Default for Config {
@@ -82,11 +85,13 @@ impl Default for OverlayConfig {
         Self {
             mode: "both".into(),
             edge_dwell_ms: 300,
+            side_dwell_ms: 500,
             top_offset_px: 96,
             follow_window: true,
             cell_width: 180,
             cell_height: 120,
             edge_nav: true,
+            side_nav: true,
         }
     }
 }
@@ -145,6 +150,9 @@ impl Config {
         let edge = self.overlay.edge_dwell_ms.clamp(100, 2000);
         changed |= edge != self.overlay.edge_dwell_ms;
         self.overlay.edge_dwell_ms = edge;
+        let side = self.overlay.side_dwell_ms.clamp(100, 2000);
+        changed |= side != self.overlay.side_dwell_ms;
+        self.overlay.side_dwell_ms = side;
         let top = self.overlay.top_offset_px.clamp(64, 160);
         changed |= top != self.overlay.top_offset_px;
         self.overlay.top_offset_px = top;
@@ -231,6 +239,12 @@ mod tests {
         assert_eq!(config.language, "auto");
         assert_eq!(config.arrows, "auto");
         assert_eq!(config.log_level, "info");
+    }
+
+    #[test]
+    fn side_nav_defaults_to_true() {
+        assert!(Config::default().overlay.side_nav);
+        assert_eq!(Config::default().overlay.side_dwell_ms, 500);
     }
 
     #[test]

@@ -6,6 +6,8 @@ pub const PANEL_BG: u32 = 0xE6_1E1E1E;
 pub const CELL_BG: u32 = 0xFF_2B2B2B;
 pub const TEXT: u32 = 0xFF_FFFFFF;
 pub const TEXT_DIM: u32 = 0xFF_B0B0B0;
+pub const PANEL_ALPHA: u8 = 215;
+pub const PANEL_RADIUS: i32 = 12;
 
 pub const STRIP_HEADER_H: i32 = 44;
 pub const STRIP_PADDING: i32 = 16;

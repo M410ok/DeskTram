@@ -8,23 +8,27 @@ use windows::Win32::Foundation::{
     CloseHandle, GetLastError, SetLastError, ERROR_ALREADY_EXISTS, HINSTANCE, HWND, LPARAM,
     LRESULT, POINT, RECT, WIN32_ERROR, WPARAM,
 };
-use windows::Win32::Graphics::Gdi::UpdateWindow;
+use windows::Win32::Graphics::Gdi::{
+    CreateRoundRectRgn, InvalidateRect, SetWindowRgn, UpdateWindow,
+};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Threading::CreateMutexW;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    RegisterHotKey, UnregisterHotKey, HOT_KEY_MODIFIERS, MOD_ALT, MOD_CONTROL, MOD_SHIFT, MOD_WIN,
-    VK_LEFT, VK_RIGHT,
+    RegisterHotKey, SendInput, UnregisterHotKey, HOT_KEY_MODIFIERS, INPUT, INPUT_0, INPUT_KEYBOARD,
+    KEYBDINPUT, KEYBD_EVENT_FLAGS, KEYEVENTF_KEYUP, MOD_ALT, MOD_CONTROL, MOD_SHIFT, MOD_WIN,
+    VIRTUAL_KEY, VK_CONTROL, VK_LEFT, VK_LWIN, VK_RIGHT,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CheckMenuItem, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu,
     DispatchMessageW, FindWindowW, GetCursorPos, GetMessageW, KillTimer, LoadCursorW, PostMessageW,
-    PostQuitMessage, RegisterClassW, RegisterWindowMessageW, SetCursor, SetForegroundWindow,
-    SetTimer, SetWindowPos, SetWindowsHookExW, ShowWindow, TrackPopupMenu, TranslateMessage,
-    UnhookWindowsHookEx, CS_HREDRAW, CS_VREDRAW, CW_USEDEFAULT, HHOOK, HWND_TOPMOST, IDC_ARROW,
-    MF_CHECKED, MF_STRING, MSG, SWP_NOACTIVATE, SWP_SHOWWINDOW, SW_HIDE, SW_SHOWNOACTIVATE,
-    TPM_NONOTIFY, TPM_RETURNCMD, WH_KEYBOARD_LL, WM_APP, WM_DESTROY, WM_HOTKEY, WM_LBUTTONDBLCLK,
-    WM_LBUTTONUP, WM_PAINT, WM_RBUTTONUP, WM_SETCURSOR, WM_SETTINGCHANGE, WM_TIMER, WNDCLASSW,
-    WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
+    PostQuitMessage, RegisterClassW, RegisterWindowMessageW, SetCursor, SetCursorPos,
+    SetForegroundWindow, SetTimer, SetWindowPos, SetWindowsHookExW, ShowWindow, TrackPopupMenu,
+    TranslateMessage, UnhookWindowsHookEx, CS_HREDRAW, CS_VREDRAW, CW_USEDEFAULT, HHOOK,
+    HWND_TOPMOST, IDC_ARROW, MF_CHECKED, MF_STRING, MSG, SWP_NOACTIVATE, SWP_SHOWWINDOW, SW_HIDE,
+    SW_SHOWNOACTIVATE, TPM_NONOTIFY, TPM_RETURNCMD, WH_KEYBOARD_LL, WM_APP, WM_DESTROY, WM_HOTKEY,
+    WM_LBUTTONDBLCLK, WM_LBUTTONUP, WM_PAINT, WM_RBUTTONUP, WM_SETCURSOR, WM_SETTINGCHANGE,
+    WM_TIMER, WNDCLASSW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
+    WS_POPUP,
 };
 
 use windows::Win32::UI::Accessibility::{SetWinEventHook, UnhookWinEvent, HWINEVENTHOOK};
@@ -64,6 +68,7 @@ const WM_NAV_SHOW: u32 = WM_APP + 8;
 const WM_SET_HOTKEY: u32 = WM_APP + 10;
 const WM_OPEN_MENU: u32 = WM_APP + 11;
 const WM_ABOUT: u32 = WM_APP + 12;
+const WM_SIDE_MOVE: u32 = WM_APP + 13;
 pub(crate) const EVENT_MOVESIZESTART: u32 = 0x000A;
 pub(crate) const EVENT_MOVESIZEEND: u32 = 0x000B;
 pub(crate) const EDGE_WINDOW_BAND_PX: i32 = 8;
@@ -112,8 +117,12 @@ pub(crate) static NAV_STARTED_MS: AtomicU64 = AtomicU64::new(0);
 pub(crate) static NAV_SUPPRESS: AtomicBool = AtomicBool::new(false);
 /// هل فتح الشريط بتمرير الماوس على الحافة مفعّل؟
 static EDGE_NAV: AtomicBool = AtomicBool::new(true);
+/// هل تبديل السطح بالحافة الجانبية مفعّل؟
+static SIDE_NAV: AtomicBool = AtomicBool::new(true);
 /// مدة الثبات على الحافة (من الإعدادات).
 static EDGE_DWELL_MS: AtomicU32 = AtomicU32::new(300);
+/// مدة الثبات على الحافة الجانبية (من الإعدادات).
+static SIDE_DWELL_MS: AtomicU32 = AtomicU32::new(500);
 
 pub(crate) struct AppState {
     pub(crate) desktop: VirtualDesktops,
@@ -134,6 +143,7 @@ pub(crate) struct DragState {
     pub(crate) hover: Option<u32>,
     pub(crate) canceled: bool,
     pub(crate) suppress_band: bool,
+    pub(crate) side_since: Option<std::time::Instant>,
 }
 
 thread_local! {
@@ -243,7 +253,7 @@ pub fn run() -> Result<(), String> {
 
     let hwnd = unsafe {
         CreateWindowExW(
-            WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TOPMOST,
+            WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TOPMOST | WS_EX_LAYERED,
             class_name,
             if PREVIEW {
                 w!("DeskTram Preview")
@@ -266,7 +276,9 @@ pub fn run() -> Result<(), String> {
     HOOK_HWND.store(hwnd.0 as isize, Ordering::SeqCst);
 
     EDGE_NAV.store(config.overlay.edge_nav, Ordering::SeqCst);
+    SIDE_NAV.store(config.overlay.side_nav, Ordering::SeqCst);
     EDGE_DWELL_MS.store(config.overlay.edge_dwell_ms, Ordering::SeqCst);
+    SIDE_DWELL_MS.store(config.overlay.side_dwell_ms, Ordering::SeqCst);
     let mut config = config;
     let mut hotkey_fixed = false;
     if config.hotkey.enabled {
@@ -377,6 +389,7 @@ pub fn run() -> Result<(), String> {
     std::thread::spawn(move || {
         let mut held: u32 = 0;
         let mut edge_held: u32 = 0;
+        let mut side_held: u32 = 0;
         let mut secure_seen = false;
         loop {
             std::thread::sleep(std::time::Duration::from_millis(40));
@@ -389,11 +402,20 @@ pub fn run() -> Result<(), String> {
             let at_edge = EDGE_NAV.load(Ordering::SeqCst)
                 && crate::monitor::in_top_band(cursor_y, screen.y, EDGE_WINDOW_BAND_PX)
                 && !(cursor_x == 0 && cursor_y == 0);
+            let side_dir = if cursor_x <= screen.x + EDGE_WINDOW_BAND_PX {
+                -1
+            } else if cursor_x >= screen.x + screen.width - EDGE_WINDOW_BAND_PX {
+                1
+            } else {
+                0
+            };
+            let at_side = SIDE_NAV.load(Ordering::SeqCst) && side_dir != 0;
             // أثناء UAC/الشاشة الآمنة نُصفّر العدّادات حتى لا تُفتح بعد إغلاقها.
-            if held > 0 || edge_held > 0 {
+            if held > 0 || edge_held > 0 || side_held > 0 {
                 if input_desktop_is_secure() {
                     held = 0;
                     edge_held = 0;
+                    side_held = 0;
                     if !secure_seen {
                         secure_seen = true;
                         log_line("nav reset: secure desktop");
@@ -404,16 +426,18 @@ pub fn run() -> Result<(), String> {
                 secure_seen = false;
             }
             if NAV_SUPPRESS.load(Ordering::SeqCst) {
-                if !ctrl_alt_down() && !at_edge {
+                if !ctrl_alt_down() && !at_edge && !at_side {
                     NAV_SUPPRESS.store(false, Ordering::SeqCst);
                 }
                 held = 0;
                 edge_held = 0;
+                side_held = 0;
                 continue;
             }
             if DRAG_ACTIVE.load(Ordering::SeqCst) || NAV_ACTIVE.load(Ordering::SeqCst) {
                 held = 0;
                 edge_held = 0;
+                side_held = 0;
                 continue;
             }
             let mut open = false;
@@ -421,6 +445,7 @@ pub fn run() -> Result<(), String> {
             if ctrl_alt_down() && !left_button_down() {
                 held += 40;
                 edge_held = 0;
+                side_held = 0;
                 if held >= NAV_DWELL_MS {
                     held = 0;
                     open = true;
@@ -437,12 +462,30 @@ pub fn run() -> Result<(), String> {
                 } else {
                     edge_held = 0;
                 }
+                if at_side && !at_edge && !left_button_down() {
+                    side_held += 40;
+                    if side_held >= SIDE_DWELL_MS.load(Ordering::SeqCst) {
+                        side_held = 0;
+                        NAV_SUPPRESS.store(true, Ordering::SeqCst);
+                        unsafe {
+                            let _ = PostMessageW(
+                                HWND(target as *mut _),
+                                WM_SIDE_MOVE,
+                                WPARAM(side_dir as usize),
+                                LPARAM(0),
+                            );
+                        }
+                    }
+                } else {
+                    side_held = 0;
+                }
             }
             if open {
                 if input_desktop_is_secure() {
                     log_line("nav blocked: secure desktop");
                     held = 0;
                     edge_held = 0;
+                    side_held = 0;
                     continue;
                 }
                 unsafe {
@@ -629,6 +672,10 @@ unsafe extern "system" fn wndproc(
             show_about(hwnd);
             LRESULT(0)
         }
+        WM_SIDE_MOVE => {
+            edge_side_move(wparam.0 as i32);
+            LRESULT(0)
+        }
         WM_OPEN_MENU => {
             show_menu(hwnd);
             LRESULT(0)
@@ -800,6 +847,109 @@ fn request_move(direction: i32) {
     });
 }
 
+/// يبدّل السطح باختصار ويندوز الأصلي (Win+Ctrl+سهم) للحصول على الحركة.
+pub(crate) fn native_switch_step(step: i32) -> bool {
+    let arrow = if step > 0 { VK_RIGHT } else { VK_LEFT };
+    let key = |vk: VIRTUAL_KEY, up: bool| INPUT {
+        r#type: INPUT_KEYBOARD,
+        Anonymous: INPUT_0 {
+            ki: KEYBDINPUT {
+                wVk: vk,
+                wScan: 0,
+                dwFlags: if up {
+                    KEYEVENTF_KEYUP
+                } else {
+                    KEYBD_EVENT_FLAGS(0)
+                },
+                time: 0,
+                dwExtraInfo: 0,
+            },
+        },
+    };
+    let inputs = [
+        key(VK_LWIN, false),
+        key(VK_CONTROL, false),
+        key(arrow, false),
+        key(arrow, true),
+        key(VK_CONTROL, true),
+        key(VK_LWIN, true),
+    ];
+    unsafe { SendInput(&inputs, std::mem::size_of::<INPUT>() as i32) > 0 }
+}
+
+fn edge_side_move(direction: i32) {
+    NAV_SUPPRESS.store(true, Ordering::SeqCst);
+    STATE.with(|slot| {
+        let mut guard = slot.borrow_mut();
+        let Some(state) = guard.as_mut() else { return };
+        let text = strings(state.lang);
+        let count = match state.desktop.count() {
+            Ok(count) => count,
+            Err(_) => return,
+        };
+        let index = match state.desktop.current_index() {
+            Ok(index) => index,
+            Err(_) => return,
+        };
+        let step = if state.reversed {
+            -direction
+        } else {
+            direction
+        };
+        let target = index as i32 + step;
+        if target < 0 || target >= count as i32 {
+            let message = if direction > 0 {
+                text.no_desktop_right
+            } else {
+                text.no_desktop_left
+            };
+            let app_name = wd_core::window::app_name(wd_core::window::foreground());
+            show_osd(state, message, &app_name);
+            return;
+        }
+        let native_step = if state.reversed { -step } else { step };
+        let _ = native_switch_step(native_step);
+        let mut switched = false;
+        for _ in 0..10 {
+            std::thread::sleep(std::time::Duration::from_millis(25));
+            if state.desktop.current_index().ok() == Some(target as u32) {
+                switched = true;
+                break;
+            }
+        }
+        if !switched {
+            switched = state.desktop.switch_to(target as u32).is_ok();
+        }
+        if switched {
+            let (screen, _) = crate::monitor::at_cursor();
+            let (_, cursor_y) = cursor_position();
+            let x = if direction < 0 {
+                screen.x + screen.width - 1
+            } else {
+                screen.x
+            };
+            unsafe {
+                let _ = SetCursorPos(x, cursor_y);
+            }
+            let app_name = wd_core::window::app_name(wd_core::window::foreground());
+            let title = format!("{} {}", text.desktop_word, target + 1);
+            show_osd(state, &title, &app_name);
+            log_line(&format!("edge side -> desktop {target}"));
+        }
+    });
+}
+
+/// يقصّ زوايا النافذة بمنطقة مستديرة.
+pub(crate) fn set_panel_region(hwnd: HWND, width: i32, height: i32, percent: i32) {
+    let d = 2 * (wd_ui::theme::PANEL_RADIUS * percent / 100).max(6);
+    let rgn = unsafe { CreateRoundRectRgn(0, 0, width + 1, height + 1, d, d) };
+    if !rgn.is_invalid() {
+        unsafe {
+            let _ = SetWindowRgn(hwnd, rgn, true);
+        }
+    }
+}
+
 pub(crate) fn show_osd(state: &mut AppState, title: &str, subtitle: &str) {
     if !state.config.osd.enabled {
         return;
@@ -825,6 +975,8 @@ pub(crate) fn show_osd(state: &mut AppState, title: &str, subtitle: &str) {
             height,
             SWP_NOACTIVATE | SWP_SHOWWINDOW,
         );
+        set_panel_region(state.hwnd, width, height, percent);
+        let _ = InvalidateRect(state.hwnd, None, false);
         let _ = ShowWindow(state.hwnd, SW_SHOWNOACTIVATE);
         let _ = UpdateWindow(state.hwnd);
         let _ = SetTimer(state.hwnd, TIMER_OSD, state.config.osd.duration_ms, None);

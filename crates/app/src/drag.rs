@@ -8,13 +8,14 @@ use windows::Win32::UI::Accessibility::HWINEVENTHOOK;
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_LBUTTON};
 use windows::Win32::UI::WindowsAndMessaging::{
     GetCursorPos, GetWindowRect, IsZoomed, KillTimer, PostMessageW, SendMessageTimeoutW,
-    SetForegroundWindow, SetTimer, SetWindowPos, HWND_TOP, SMTO_ABORTIFHUNG, SWP_NOACTIVATE,
-    SWP_NOZORDER, WM_NCHITTEST,
+    SetCursorPos, SetForegroundWindow, SetTimer, SetWindowPos, HWND_TOP, SMTO_ABORTIFHUNG,
+    SWP_NOACTIVATE, SWP_NOSIZE, SWP_NOZORDER, WM_NCHITTEST,
 };
 
 use crate::app::{
-    show_osd, DragState, DRAG_ACTIVE, EDGE_WINDOW_BAND_PX, EVENT_MOVESIZEEND, EVENT_MOVESIZESTART,
-    NAV_ACTIVE, NAV_SUPPRESS, STATE, TIMER_TRACK, TRACK_MS, WM_DRAG_END, WM_DRAG_START,
+    native_switch_step, show_osd, DragState, DRAG_ACTIVE, EDGE_WINDOW_BAND_PX, EVENT_MOVESIZEEND,
+    EVENT_MOVESIZESTART, NAV_ACTIVE, NAV_SUPPRESS, STATE, TIMER_TRACK, TRACK_MS, WM_DRAG_END,
+    WM_DRAG_START,
 };
 use crate::hotkey::HOOK_HWND;
 use crate::log::log_line;
@@ -116,6 +117,7 @@ pub(crate) fn start_drag(hwnd: HWND) {
             hover: None,
             canceled: false,
             suppress_band,
+            side_since: None,
         });
         unsafe {
             let _ = SetTimer(state.hwnd, TIMER_TRACK, TRACK_MS, None);
@@ -147,6 +149,7 @@ pub(crate) fn track_tick() {
             drag.edge_since,
             drag.canceled,
             drag.suppress_band,
+            drag.side_since,
             state.config.overlay.clone(),
             state.lang,
             state.reversed,
@@ -161,6 +164,7 @@ pub(crate) fn track_tick() {
         edge_since,
         canceled,
         suppress_band,
+        side_since,
         overlay,
         lang,
         reversed,
@@ -216,6 +220,111 @@ pub(crate) fn track_tick() {
     let rect_ok = !zoomed && unsafe { GetWindowRect(target, &mut rect) }.is_ok();
     let window_in_band = rect_ok && rect.top <= screen.y + EDGE_WINDOW_BAND_PX;
     let eligible = window_in_band && !suppress_band;
+    let side_dir = if eligible {
+        0
+    } else if point.x <= screen.x + EDGE_WINDOW_BAND_PX {
+        -1
+    } else if point.x >= screen.x + screen.width - EDGE_WINDOW_BAND_PX {
+        1
+    } else {
+        0
+    };
+    let mut side_next = if side_dir == 0 {
+        None
+    } else {
+        side_since.or_else(|| Some(std::time::Instant::now()))
+    };
+    if side_dir != 0
+        && side_next
+            .is_some_and(|started| started.elapsed().as_millis() as u32 >= overlay.side_dwell_ms)
+    {
+        let state_info = STATE.with(|slot| {
+            let guard = slot.borrow();
+            let state = guard.as_ref()?;
+            Some((
+                state.desktop.current_index().ok()?,
+                state.desktop.count().ok()?,
+            ))
+        });
+        if let Some((index, count)) = state_info {
+            let step = if reversed { -side_dir } else { side_dir };
+            let side_to = index as i32 + step;
+            if side_to >= 0 && side_to < count as i32 {
+                commit_picker(target, side_to as u32, false, start_rect);
+                if overlay.follow_window {
+                    let native_step = if reversed { -step } else { step };
+                    let _ = native_switch_step(native_step);
+                    let mut switched = false;
+                    for _ in 0..10 {
+                        std::thread::sleep(std::time::Duration::from_millis(25));
+                        let current = STATE.with(|slot| {
+                            slot.borrow()
+                                .as_ref()
+                                .and_then(|state| state.desktop.current_index().ok())
+                        });
+                        if current == Some(side_to as u32) {
+                            switched = true;
+                            break;
+                        }
+                    }
+                    if !switched {
+                        STATE.with(|slot| {
+                            if let Some(state) = slot.borrow().as_ref() {
+                                let _ = state.desktop.switch_to(side_to as u32);
+                            }
+                        });
+                    }
+                }
+                let mut placed = RECT::default();
+                if unsafe { GetWindowRect(target, &mut placed) }.is_ok() {
+                    let width = placed.right - placed.left;
+                    let x = if side_dir < 0 {
+                        screen.x + screen.width - width
+                    } else {
+                        screen.x
+                    };
+                    let dx = point.x - placed.left;
+                    let dy = point.y - placed.top;
+                    unsafe {
+                        let _ = SetWindowPos(
+                            target,
+                            HWND_TOP,
+                            x,
+                            placed.top,
+                            0,
+                            0,
+                            SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE,
+                        );
+                        let _ = SetCursorPos(x + dx, placed.top + dy);
+                    }
+                }
+                hide_picker();
+                STATE.with(|slot| {
+                    if let Some(state) = slot.borrow_mut().as_mut() {
+                        state.drag = None;
+                        DRAG_ACTIVE.store(false, Ordering::SeqCst);
+                        unsafe {
+                            let _ = KillTimer(state.hwnd, TIMER_TRACK);
+                        }
+                    }
+                });
+                log_line(&format!("edge side -> desktop {side_to}"));
+                return;
+            }
+            STATE.with(|slot| {
+                if let Some(state) = slot.borrow_mut().as_mut() {
+                    let text = strings(state.lang);
+                    let message = if side_dir > 0 {
+                        text.no_desktop_right
+                    } else {
+                        text.no_desktop_left
+                    };
+                    show_osd(state, message, &wd_core::window::app_name(target));
+                }
+            });
+            side_next = None;
+        }
+    }
     let edge_started = if mode.edge_enabled() && eligible {
         edge_since.or_else(|| Some(std::time::Instant::now()))
     } else if !eligible {
@@ -258,6 +367,7 @@ pub(crate) fn track_tick() {
             drag.shown = now_shown;
             drag.edge_since = edge_started;
             drag.hover = new_hover;
+            drag.side_since = side_next;
         }
     });
     PICKER.with(|picker| {
