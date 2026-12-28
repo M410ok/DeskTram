@@ -143,7 +143,6 @@ pub(crate) struct DragState {
     pub(crate) hover: Option<u32>,
     pub(crate) canceled: bool,
     pub(crate) suppress_band: bool,
-    pub(crate) side_since: Option<std::time::Instant>,
 }
 
 thread_local! {
@@ -924,9 +923,9 @@ fn edge_side_move(direction: i32) {
             let (screen, _) = crate::monitor::at_cursor();
             let (_, cursor_y) = cursor_position();
             let x = if direction < 0 {
-                screen.x + screen.width - 1
+                screen.x + screen.width * 3 / 4
             } else {
-                screen.x
+                screen.x + screen.width / 4
             };
             unsafe {
                 let _ = SetCursorPos(x, cursor_y);

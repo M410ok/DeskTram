@@ -45,12 +45,12 @@
 | `hotkey.prev` | نص | `Win+Shift+Right` | نقل إلى السطح السابق. يجب مشاركة معدّلات next؛ وإلا يُصلح إلى `…+Right` |
 | `overlay.mode` | `edge` \| `modifier` \| `both` \| `off` | `both` | طريقة تفعيل شريط السحب |
 | `overlay.edge_dwell_ms` | 100–2000 | `300` | مدة الثبات أعلى الشاشة |
-| `overlay.side_dwell_ms` | 100–2000 | `500` | مدة الثبات على الحافة الجانبية |
+| `overlay.side_dwell_ms` | 100–2000 | `500` | مدة الثبات على الحافة الجانبية (تنقّل المؤشر فقط) |
 | `overlay.top_offset_px` | 64–160 | `96` | بُعد الشريط عن الحافة (تحت Snap) |
 | `overlay.follow_window` | bool | `true` | الانتقال مع النافذة عند الإفلات |
 | `overlay.cell_width/height` | 120–260 / 90–180 | 180/120 | حجم الخلية |
 | `overlay.edge_nav` | bool | `true` | فتح الشريط بتمرير الماوس على أعلى الشاشة (بدون سحب) |
-| `overlay.side_nav` | bool | `true` | تبديل سطح المكتب بلمس الحافة اليمنى/اليسرى للشاشة |
+| `overlay.side_nav` | bool | `true` | تبديل سطح المكتب بلمس الحافة اليمنى/اليسرى للشاشة (تحرّك المؤشر فقط) |
 | `log_level` | `off` \| `info` | `info` | `off` يوقف كتابة السجل |
 
 ## 3. صيغة الاختصار
