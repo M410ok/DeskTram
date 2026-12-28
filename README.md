@@ -33,6 +33,12 @@ visual desktop picker that appears exactly when you need it.
 - **`Ctrl+Alt` while dragging:** show the picker immediately.
 - **Navigation mode:** hold `Ctrl+Alt`, or move the mouse to the top edge, then click a
   desktop to switch only.
+- **Side-edge navigation (mouse only):** with no window being dragged, rest the cursor on
+  the left or right screen edge for 500 ms to switch to the desktop on that side. The
+  cursor re-appears in the first quarter of the opposite side (25% / 75%), with the native
+  Windows switch animation.
+- **Drag:** dragging a window opens the picker only at the top edge; side edges are
+  cursor-only.
 - **OSD:** shows the desktop name and the app name.
 - **Bilingual:** follows the Windows UI language (Arabic with RTL layout, or English).
 - **Per-monitor DPI aware** (FHD / 2K / 4K).
@@ -49,6 +55,7 @@ visual desktop picker that appears exactly when you need it.
 | `Ctrl+Alt` while dragging a window | Open the picker — move the window with you |
 | Drag a window to the top edge | Open the picker automatically |
 | Move the mouse to the top edge | Open the picker without dragging |
+| Move the mouse to the left/right edge (no drag) | Switch to the adjacent desktop after 500 ms; cursor warps to the opposite quarter |
 | `Win+Ctrl+Left / Right` | Windows built-in desktop switching |
 
 > In the Arabic (RTL) UI the arrow direction is reversed: `Left` = next desktop.
