@@ -55,7 +55,7 @@ visual desktop picker that appears exactly when you need it.
 | `Ctrl+Alt` while dragging a window | Open the picker — move the window with you |
 | Drag a window to the top edge | Open the picker automatically |
 | Move the mouse to the top edge | Open the picker without dragging |
-| Move the mouse to the left/right edge (no drag) | Switch to the adjacent desktop after 500 ms; cursor warps to the opposite quarter |
+| Move the mouse to the left/right edge | Switch to the adjacent desktop (500 ms) |
 | `Win+Ctrl+Left / Right` | Windows built-in desktop switching |
 
 > In the Arabic (RTL) UI the arrow direction is reversed: `Left` = next desktop.
